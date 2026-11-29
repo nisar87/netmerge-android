@@ -33,6 +33,11 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
     private val callbacks = ConcurrentHashMap<Kind, ConnectivityManager.NetworkCallback>()
     private val validated = ConcurrentHashMap<Kind, Boolean>() // Android checked that it reaches the internet
     private val blocked = ConcurrentHashMap<Kind, Boolean>() // Android said it blocks this app on it (data saver, ...)
+    // For the log when a network is lost: since when it was up and its last signal strength. Seen on a phone: Wi-Fi
+    // lost and back a second later every few minutes for hours (each time the open connections closed); these say
+    // whether a weak signal, the screen going off or something else goes with it.
+    private val upSince = ConcurrentHashMap<Kind, Long>()
+    private val signal = ConcurrentHashMap<Kind, Int>()
 
     fun start() {
         for (kind in Kind.values()) hold(kind, true)
@@ -65,6 +70,8 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
                 override fun onAvailable(network: Network) {
                     if (callbacks[kind] !== this) return // released meanwhile
                     networks[kind] = network
+                    upSince[kind] = SystemClock.elapsedRealtime()
+                    signal.remove(kind)
                     Log.i(TAG, "$kind available: ${describe(network)}")
                     log("$kind up (${cm.getLinkProperties(network)?.interfaceName ?: "?"})")
                     onChange?.invoke()
@@ -73,6 +80,9 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     if (callbacks[kind] !== this) return // released meanwhile
                     val ok = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    if (networks[kind] == network && caps.signalStrength != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED) {
+                        signal[kind] = caps.signalStrength
+                    }
                     if (networks[kind] == network && validated.put(kind, ok) != ok) {
                         Log.i(TAG, "$kind ${if (ok) "has internet" else "has no internet (not validated)"}")
                         log("$kind ${if (ok) "reaches the internet" else "does not reach the internet (Android's check failed)"}" +
@@ -102,7 +112,7 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
                     val was = networks.remove(kind, network)
                     validated.remove(kind)
                     Log.i(TAG, "$kind lost")
-                    log("$kind lost${if (was) "" else " (an older one)"}")
+                    log("$kind lost${if (was) lostDetails(kind) else " (an older one)"}")
                     onChange?.invoke()
                 }
             }
@@ -118,6 +128,14 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
             }
         }
     }
+
+    /** How long the lost network was up, its last signal strength and whether the screen was on, for the log. */
+    private fun lostDetails(kind: Kind): String = runCatching {
+        val up = upSince.remove(kind)?.let { "after ${(SystemClock.elapsedRealtime() - it) / 1000} s up" } ?: "after ? s up"
+        val sig = signal.remove(kind)?.let { "last signal $it${if (kind == Kind.WIFI) " dBm" else ""}" } ?: "signal not said"
+        val screen = ctx.getSystemService(android.os.PowerManager::class.java)?.isInteractive
+        " ($up, $sig, screen ${if (screen == true) "on" else if (screen == false) "off" else "?"})"
+    }.getOrElse { "" }
 
     fun stop() {
         callbacks.values.forEach { ctx.logged("let go of a network") { cm.unregisterNetworkCallback(it) } }
