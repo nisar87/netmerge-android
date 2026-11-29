@@ -91,6 +91,7 @@ VPN service only), screenshots. The engine library's 16 KB page alignment is che
 | When Wi-Fi left and came back within a second, the same connections were closed and counted again (38 drops for about 13) | Diagnostics, 18 November | A closed connection is forgotten at once; an engine test changes networks five times in a row |
 | Wi-Fi cut to a trickle stayed there for hours next to slower mobile data: it only got long quiet connections, so it never showed it was fast again | Diagnostics, 26 November | A network at a trickle gets a 15 s second chance after 30 s, then after 1, 2, 4 ... up to 10 min while it stays slow; the same networks told again are logged once |
 | "Low on memory" was logged about 20 times in 3 minutes on a Galaxy A7 2018, burying the rest of the log; a speed test's Wi-Fi failed with "Binding socket ... EPERM" and the log could not say why | Diagnostics, 27 November | One memory line per level change or 10 min, with the count and NetMerge's own memory (ci/memory.sh); a bind failure in the speed test logs what Android says about that network |
+| Wi-Fi was lost and back a second later every few minutes for over 3 hours of merging (488 connections closed); the log could not say why | Diagnostics, 28 November | Not a NetMerge bug as far as known; since beta.14 a lost network logs how long it was up, its last signal strength and whether the screen was on, to find the cause |
 
 ## Not tested yet
 
