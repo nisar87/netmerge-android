@@ -110,3 +110,24 @@ func TestBadPackets(t *testing.T) {
 		t.Fatal("answered a response")
 	}
 }
+
+// Empty: an IPv6 question gets "no addresses" (its question kept, no answers); other questions are left alone.
+func TestEmptyAnswersOnlyThatType(t *testing.T) {
+	q := query("www.example.com", 28)
+	r, ok := Empty(q, 28)
+	if !ok {
+		t.Fatal("AAAA question not answered")
+	}
+	if len(r) != len(q) || r[2]&0x80 == 0 || r[3]&0x0F != 0 {
+		t.Fatalf("not an empty, error-free answer: % x", r[:4])
+	}
+	if an := int(r[6])<<8 | int(r[7]); an != 0 {
+		t.Fatalf("%d answers, want 0", an)
+	}
+	if r[0] != q[0] || r[1] != q[1] {
+		t.Fatal("answer id differs from the question's")
+	}
+	if _, ok := Empty(query("www.example.com", 1), 28); ok {
+		t.Fatal("an A question was answered")
+	}
+}

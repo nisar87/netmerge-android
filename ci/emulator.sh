@@ -86,6 +86,11 @@ grep -v "^[0-9]* stats " events.txt | cut -c1-200 | head -30
 for w in "app: process up" "net: WIFI" "net: MOBILE" "command: start" "engine: up" "splitter "; do
   grep -q "$w" events.txt || { echo "the log has no \"$w\" line"; exit 1; }
 done
+# Wi-Fi without IPv6 (as here): apps are told there are no IPv6 addresses, so every connection can use either network
+if grep -q '"name":"wifi"[^}]*"v6":false' events.txt; then
+  grep -q "dns: IPv6 addresses hidden" events.txt || { echo "Wi-Fi has no IPv6 but IPv6 addresses were not hidden from apps"; exit 1; }
+  echo "IPv6 hidden from apps while Wi-Fi has none: OK"
+fi
 adb shell am instrument -w -r -e class dev.netmerge.probe.ProbeTest#pagesOpen dev.netmerge.probe.test/androidx.test.runner.AndroidJUnitRunner > release.txt; cat release.txt | tail -3
 adb shell dumpsys connectivity | grep -c "VPN CONNECTED" || true
 grep -q "^OK (" release.txt || { echo "pages failed through the release build"; exit 1; }
