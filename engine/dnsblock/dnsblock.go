@@ -168,6 +168,16 @@ func (b *Blocker) Answer(q []byte) ([]byte, bool) {
 	return reply(q[:end], qtype), true
 }
 
+// Empty answers a question of type qtype (28: IPv6 addresses) with "no such addresses" (no error, no answers), so
+// the app uses the other kind. Other questions: nil, false.
+func Empty(q []byte, qtype uint16) ([]byte, bool) {
+	_, t, end, ok := question(q)
+	if !ok || t != qtype {
+		return nil, false
+	}
+	return reply(q[:end], 0), true
+}
+
 func (b *Blocker) remember(name string) {
 	b.recentMu.Lock()
 	defer b.recentMu.Unlock()

@@ -26,15 +26,17 @@ type Stat struct {
 	Rx     int64   `json:"rx"`
 	Tx     int64   `json:"tx"`
 	Active int64   `json:"active"`
-	Conns  int64   `json:"conns"` // connections given to this network so far
-	Cap    float64 `json:"cap"`   // learned speed, bytes per second
-	Share  float64 `json:"share"` // share of new connections it gets now
-	RTT    float64 `json:"rtt"`   // how long it takes to answer a new connection (s, smoothed; 0: not known yet)
+	Conns  int64   `json:"conns"`   // connections given to this network so far
+	V6     int64   `json:"v6conns"` // of them, to IPv6 addresses (only networks with IPv6 can take those)
+	Cap    float64 `json:"cap"`     // learned speed, bytes per second
+	Share  float64 `json:"share"`   // share of new connections it gets now
+	RTT    float64 `json:"rtt"`     // how long it takes to answer a new connection (s, smoothed; 0: not known yet)
 }
 
 type line struct {
 	Net
 	rx, tx, active, conns atomic.Int64
+	v6conns               atomic.Int64
 	cap                   float64 // learned capacity (bytes/s): highest recent rate, slowly forgotten
 	lastRx                int64
 	cur                   float64 // smooth weighted round robin state
@@ -276,6 +278,9 @@ func (s *Splitter) Pick(v6 bool) (n Net, ok bool) {
 	}
 	best.cur -= total
 	best.conns.Add(1)
+	if v6 {
+		best.v6conns.Add(1)
+	}
 	return best.Net, true
 }
 
@@ -394,7 +399,7 @@ func (s *Splitter) Stats() []Stat {
 	}
 	out := make([]Stat, 0, len(s.lines))
 	for _, l := range s.lines {
-		st := Stat{Name: l.Name, Rx: l.rx.Load(), Tx: l.tx.Load(), Active: l.active.Load(), Conns: l.conns.Load(), Cap: l.cap, RTT: l.rtt}
+		st := Stat{Name: l.Name, Rx: l.rx.Load(), Tx: l.tx.Load(), Active: l.active.Load(), Conns: l.conns.Load(), V6: l.v6conns.Load(), Cap: l.cap, RTT: l.rtt}
 		if total > 0 {
 			st.Share = l.weight(fastest, quickest) / total
 		}

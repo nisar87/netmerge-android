@@ -56,6 +56,11 @@ type Engine struct {
 	connMu sync.Mutex
 	conns  map[net.Conn]int64 // open outgoing connections and the network handle each is bound to
 	drops  atomic.Int64
+	// hideV6: a network without IPv6 is in use (often Wi-Fi), so apps are told names have no IPv6 addresses. A
+	// connection to an IPv6 address can only go to a network with IPv6: with mobile data the only one, most of
+	// the traffic (big sites are on IPv6) went to mobile data next to faster Wi-Fi (seen on a Galaxy S26 Ultra:
+	// 1139 connections on mobile, 121 on Wi-Fi, while the splitter gave each about half).
+	hideV6 atomic.Bool
 	began  time.Time
 	// netsSaid: the networks last written to the log; Android often tells the same networks several times within a
 	// second, and each was logged (five identical "networks now" lines in a row in reports)
@@ -72,6 +77,7 @@ func StartWith(fd int, mtu int, nets []split.Net, block *dnsblock.Blocker) (*Eng
 	e := &Engine{stop: make(chan struct{}), conns: map[net.Conn]int64{}, Block: block, fd: fd, began: time.Now()}
 	e.Split.Note = func(s string) { events.Addf("splitter %s", s) }
 	e.Split.SetNets(nets)
+	e.setHideV6(nets)
 	e.netsSaid = describe(nets)
 	dev, err := fdbased.Open(strconv.Itoa(fd), uint32(mtu), 0)
 	if err != nil {
@@ -135,6 +141,7 @@ func closeTun(fd int) {
 func (e *Engine) SetNets(nets []split.Net) {
 	defer e.recoverPanic("networks")
 	e.Split.SetNets(nets)
+	e.setHideV6(nets)
 	live := map[int64]bool{}
 	for _, n := range nets {
 		live[n.Handle] = true
@@ -162,6 +169,29 @@ func (e *Engine) SetNets(nets []split.Net) {
 		return
 	}
 	events.Addf("engine: networks now %s; %d connections closed (their network left)", d, len(dead))
+}
+
+// setHideV6 hides IPv6 addresses from apps while any network in use has IPv4 but no IPv6: then every connection is
+// to an IPv4 address and can go to any network, by the splitter's shares.
+func (e *Engine) setHideV6(nets []split.Net) {
+	// only when every network takes IPv4 (a mobile network with IPv6 alone would then get nothing)
+	hide, allV4 := false, len(nets) > 0
+	for _, n := range nets {
+		if n.V4 && !n.V6 {
+			hide = true
+		}
+		if !n.V4 {
+			allV4 = false
+		}
+	}
+	hide = hide && allV4
+	if e.hideV6.Swap(hide) != hide {
+		if hide {
+			events.Addf("dns: IPv6 addresses hidden from apps (a network without IPv6 is in use: %s), so every connection can use any network", describe(nets))
+		} else {
+			events.Addf("dns: IPv6 addresses shown to apps again (%s)", describe(nets))
+		}
+	}
 }
 
 // describe: "wifi(v4,v6) mobile(v4)" (no addresses).
@@ -404,6 +434,15 @@ func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 				return
 			}
 			continue
+		}
+		if e.hideV6.Load() {
+			if ans, ok := dnsblock.Empty(buf[:k], 28); ok {
+				events.Count("dns.ipv6hidden")
+				if _, err := c.Write(ans); err != nil {
+					return
+				}
+				continue
+			}
 		}
 		if out == nil {
 			// DNS goes on the best network (quick to answer), never by share: every page waits for its lookups
