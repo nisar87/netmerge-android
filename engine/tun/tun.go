@@ -61,7 +61,10 @@ type Engine struct {
 	// the traffic (big sites are on IPv6) went to mobile data next to faster Wi-Fi (seen on a Galaxy S26 Ultra:
 	// 1139 connections on mobile, 121 on Wi-Fi, while the splitter gave each about half).
 	hideV6 atomic.Bool
-	began  time.Time
+	// v6hidden: IPv6 lookups answered "no addresses" while hideV6 is on. Counted here, not with the connections
+	// that failed: it is intended, and once a minute it filled the "connections that failed" line in reports.
+	v6hidden atomic.Int64
+	began    time.Time
 	// netsSaid: the networks last written to the log; Android often tells the same networks several times within a
 	// second, and each was logged (five identical "networks now" lines in a row in reports)
 	netsSaid string
@@ -277,6 +280,9 @@ func (e *Engine) untrack(c net.Conn) {
 // Fails: connections that could not be opened on any network.
 func (e *Engine) Fails() int64 { return e.fails.Load() }
 
+// V6Hidden returns how many IPv6 lookups were answered "no addresses" because a network without IPv6 is in use.
+func (e *Engine) V6Hidden() int64 { return e.v6hidden.Load() }
+
 func (e *Engine) learn() {
 	defer e.recoverPanic("learn")
 	t := time.NewTicker(time.Second)
@@ -398,6 +404,19 @@ func (e *Engine) relayTCP(c adapter.TCPConn) {
 	<-done
 }
 
+// hideV6Answer answers an IPv6 (AAAA) question with "no addresses" while a network without IPv6 is in use, and
+// counts it (in the stats, not with the connections that failed).
+func (e *Engine) hideV6Answer(q []byte) ([]byte, bool) {
+	if !e.hideV6.Load() {
+		return nil, false
+	}
+	ans, ok := dnsblock.Empty(q, 28)
+	if ok {
+		e.v6hidden.Add(1)
+	}
+	return ans, ok
+}
+
 // upstream: the real DNS server for the next question to the VPN's own DNS address (taking turns).
 func (e *Engine) upstream() net.IP {
 	return upstreamDNS[int(e.dnsN.Add(1))%len(upstreamDNS)]
@@ -435,14 +454,11 @@ func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 			}
 			continue
 		}
-		if e.hideV6.Load() {
-			if ans, ok := dnsblock.Empty(buf[:k], 28); ok {
-				events.Count("dns.ipv6hidden")
-				if _, err := c.Write(ans); err != nil {
-					return
-				}
-				continue
+		if ans, ok := e.hideV6Answer(buf[:k]); ok {
+			if _, err := c.Write(ans); err != nil {
+				return
 			}
+			continue
 		}
 		if out == nil {
 			// DNS goes on the best network (quick to answer), never by share: every page waits for its lookups

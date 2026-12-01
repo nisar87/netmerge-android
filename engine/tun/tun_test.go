@@ -57,3 +57,34 @@ func TestSameNetworksAreLoggedOnce(t *testing.T) {
 		t.Fatalf("%d lines, want 3 (both, mobile, both):\n%s", n, log)
 	}
 }
+
+// IPv6 lookups answered "no addresses" (a network without IPv6 in use) are intended: counted in the stats, never in
+// the "connections that failed" line (reports had a dns.ipv6hidden line there every minute).
+func TestHiddenIPv6IsNotAFailure(t *testing.T) {
+	e := &Engine{conns: map[net.Conn]int64{}}
+	events.Flush("x")
+	events.Drain()
+	q := func(qtype byte) []byte {
+		b := []byte{0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0}
+		b = append(b, 7, 'e', 'x', 'a', 'm', 'p', 'l', 'e', 3, 'c', 'o', 'm', 0)
+		return append(b, 0, qtype, 0, 1)
+	}
+	if _, ok := e.hideV6Answer(q(28)); ok {
+		t.Fatal("answered while IPv6 is not hidden")
+	}
+	e.hideV6.Store(true)
+	if _, ok := e.hideV6Answer(q(1)); ok {
+		t.Fatal("an IPv4 (A) question was answered")
+	}
+	ans, ok := e.hideV6Answer(q(28))
+	if !ok || len(ans) < 12 || ans[0] != 0x12 || ans[1] != 0x34 {
+		t.Fatalf("AAAA not answered: %v %x", ok, ans)
+	}
+	if got := e.V6Hidden(); got != 1 {
+		t.Fatalf("V6Hidden = %d, want 1", got)
+	}
+	events.Flush("connections that failed (last minute)")
+	if log := events.Drain(); log != "" {
+		t.Fatalf("logged as failed: %q", log)
+	}
+}

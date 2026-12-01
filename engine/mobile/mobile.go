@@ -84,7 +84,7 @@ func Stats() string {
 	runtime.ReadMemStats(&m)
 	// open/goroutines/heap: watched by the long-run test (they must not keep growing)
 	b, _ := json.Marshal(map[string]any{"nets": e.Split.Stats(), "fails": e.Fails(), "drops": e.Drops(),
-		"open": e.Open(), "goroutines": runtime.NumGoroutine(), "heapKB": m.HeapAlloc >> 10})
+		"v6hidden": e.V6Hidden(), "open": e.Open(), "goroutines": runtime.NumGoroutine(), "heapKB": m.HeapAlloc >> 10})
 	return string(b)
 }
 
