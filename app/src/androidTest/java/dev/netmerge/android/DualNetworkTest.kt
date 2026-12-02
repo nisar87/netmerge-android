@@ -49,6 +49,17 @@ class DualNetworkTest {
     }
 
     @Test
+    fun wifiBandsAndStandardsReadAsPeopleKnowThem() {
+        assertEquals("2.4 GHz", bandName(2437))
+        assertEquals("5 GHz", bandName(5180))
+        assertEquals("6 GHz", bandName(5955))
+        assertNull(bandName(0))
+        assertEquals("Wi-Fi 6", wifiStandardName(6))
+        assertEquals("Wi-Fi 7", wifiStandardName(8))
+        assertNull(wifiStandardName(0))
+    }
+
+    @Test
     fun eachConnectionLeavesThroughItsOwnNetwork() {
         assertTrue(nets.report(), nets.awaitBoth(60_000))
         checkBoth("without VPN")

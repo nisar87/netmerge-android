@@ -29,6 +29,9 @@ for l in sys.stdin:
 ' 
 echo "engine:"
 adb shell run-as dev.netmerge.android cat files/engine.json; echo
+# the lost Wi-Fi line says its band (emulator: 2.4 GHz), to tell a router moving the phone between bands from a drop
+adb shell run-as dev.netmerge.android cat files/events.log | grep "WIFI lost (after" | tail -1
+adb shell run-as dev.netmerge.android cat files/events.log | grep "WIFI lost (after" | tail -1 | grep -q "on 2.4 GHz" || { echo "the lost Wi-Fi line does not say its band"; exit 1; }
 stall=$(sed -n 's/.*longest stall \([0-9.]*\) s.*/\1/p' dropout.txt)
 echo "longest stall: ${stall:-unknown} s"
 [ -n "$stall" ] && awk -v s="$stall" 'BEGIN { exit !(s < 5) }'

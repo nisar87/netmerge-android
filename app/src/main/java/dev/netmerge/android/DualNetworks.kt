@@ -38,6 +38,9 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
     // whether a weak signal, the screen going off or something else goes with it.
     private val upSince = ConcurrentHashMap<Kind, Long>()
     private val signal = ConcurrentHashMap<Kind, Int>()
+    // Wi-Fi's band and standard ("5 GHz, Wi-Fi 6"): seen on a phone, Wi-Fi lost and back a second later every few
+    // minutes with the screen off and a strong signal; a router moving the phone between bands would show here.
+    private val band = ConcurrentHashMap<Kind, String>()
 
     fun start() {
         for (kind in Kind.values()) hold(kind, true)
@@ -72,6 +75,7 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
                     networks[kind] = network
                     upSince[kind] = SystemClock.elapsedRealtime()
                     signal.remove(kind)
+                    band.remove(kind)
                     Log.i(TAG, "$kind available: ${describe(network)}")
                     log("$kind up (${cm.getLinkProperties(network)?.interfaceName ?: "?"})")
                     onChange?.invoke()
@@ -82,6 +86,10 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
                     val ok = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                     if (networks[kind] == network && caps.signalStrength != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED) {
                         signal[kind] = caps.signalStrength
+                    }
+                    if (networks[kind] == network) wifiBand(caps)?.let { b ->
+                        val before = band.put(kind, b)
+                        if (before != b) log("$kind on $b${if (before != null) " (was $before)" else ""}")
                     }
                     if (networks[kind] == network && validated.put(kind, ok) != ok) {
                         Log.i(TAG, "$kind ${if (ok) "has internet" else "has no internet (not validated)"}")
@@ -133,9 +141,18 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
     private fun lostDetails(kind: Kind): String = runCatching {
         val up = upSince.remove(kind)?.let { "after ${(SystemClock.elapsedRealtime() - it) / 1000} s up" } ?: "after ? s up"
         val sig = signal.remove(kind)?.let { "last signal $it${if (kind == Kind.WIFI) " dBm" else ""}" } ?: "signal not said"
+        val on = band.remove(kind)?.let { ", on ${it.substringBefore(',')}" } ?: ""
         val screen = ctx.getSystemService(android.os.PowerManager::class.java)?.isInteractive
-        " ($up, $sig, screen ${if (screen == true) "on" else if (screen == false) "off" else "?"})"
+        " ($up, $sig$on, screen ${if (screen == true) "on" else if (screen == false) "off" else "?"})"
     }.getOrElse { "" }
+
+    /** "5 GHz, Wi-Fi 6" from what Android says about a Wi-Fi network (no names or addresses), or null. */
+    private fun wifiBand(caps: NetworkCapabilities): String? = runCatching {
+        val info = caps.transportInfo as? android.net.wifi.WifiInfo ?: return null
+        val ghz = bandName(info.frequency) ?: return null
+        val std = if (android.os.Build.VERSION.SDK_INT >= 30) wifiStandardName(info.wifiStandard) else null
+        if (std != null) "$ghz, $std" else ghz
+    }.getOrNull()
 
     fun stop() {
         callbacks.values.forEach { ctx.logged("let go of a network") { cm.unregisterNetworkCallback(it) } }
@@ -256,4 +273,24 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
         }
         append("VPN active: ${vpnActive()}")
     }.also { Log.i(TAG, it) }
+}
+
+/** The band of a Wi-Fi frequency in MHz: "2.4 GHz", "5 GHz", "6 GHz", "60 GHz", or null when not known. */
+fun bandName(mhz: Int): String? = when (mhz) {
+    in 2400..2500 -> "2.4 GHz"
+    in 4900..5899 -> "5 GHz"
+    in 5925..7125 -> "6 GHz"
+    in 57000..71000 -> "60 GHz"
+    else -> null
+}
+
+/** Android's Wi-Fi standard number as people know it ("Wi-Fi 6"), or null when not known. */
+fun wifiStandardName(std: Int): String? = when (std) {
+    1 -> "802.11a/b/g"
+    4 -> "Wi-Fi 4"
+    5 -> "Wi-Fi 5"
+    6 -> "Wi-Fi 6"
+    7 -> "802.11ad"
+    8 -> "Wi-Fi 7"
+    else -> null
 }
