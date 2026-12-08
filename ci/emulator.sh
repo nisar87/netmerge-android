@@ -40,6 +40,7 @@ sh ci/memory.sh || exit 1
 sh ci/system.sh || exit 1
 sh ci/blocking.sh || exit 1
 sh ci/speedtest.sh || exit 1
+sh ci/slowupload.sh || exit 1
 sh ci/wifionly.sh || exit 1
 sh ci/upload.sh || true
 adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true; sleep 4
