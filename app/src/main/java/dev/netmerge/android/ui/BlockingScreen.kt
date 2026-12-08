@@ -15,10 +15,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.netmerge.android.Blocklists
+import dev.netmerge.android.EventLog
 import dev.netmerge.android.logged
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * Downloading and loading the lists outlives the screen: with the screen's own scope, leaving it while "Update lists
+ * now" was still downloading cancelled the step after the download, so the new lists were saved but never loaded
+ * (seen in a report: the lists downloaded during a speed test, with no "blocking: on" line after them).
+ */
+private val listWork = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 @Composable
 fun BlockingScreen(live: Live) {
@@ -35,13 +45,20 @@ fun BlockingScreen(live: Live) {
         val n = withContext(Dispatchers.IO) { ctx.logged("load the block lists") { Blocklists.apply(ctx) } ?: 0 }
         note = if (on) "%,d sites on the lists".format(n) else "Blocking is off"
     }
-    fun update(force: Boolean) = scope.launch {
+    fun update(force: Boolean) {
         updating = true
         note = "Downloading lists…"
-        val ok = withContext(Dispatchers.IO) { ctx.logged("download the block lists") { Blocklists.refresh(ctx, force) } ?: false }
-        updating = false
-        if (!ok && force) note = "Could not download the lists; the ones on the phone stay in use"
-        applyNow()
+        val app = ctx.applicationContext
+        listWork.launch {
+            EventLog.add(app, "ui: block lists update asked (${if (force) "all lists, by hand" else "a list turned on"})")
+            val ok = app.logged("download the block lists") { Blocklists.refresh(app, force) } ?: false
+            val n = app.logged("load the block lists") { Blocklists.apply(app) } ?: 0
+            withContext(Dispatchers.Main) {
+                updating = false
+                note = if (!ok && force) "Could not download the lists; the ones on the phone stay in use"
+                    else if (Blocklists.on(app)) "%,d sites on the lists".format(n) else "Blocking is off"
+            }
+        }
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp)) {
