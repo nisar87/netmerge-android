@@ -46,6 +46,7 @@ object Blocklists {
     fun updated(c: Context, id: String): Long = file(c, id).let { if (it.exists()) it.lastModified() else 0 }
 
     /** Downloads the chosen lists that are missing or a day old (force: all chosen). Runs on a background thread. */
+    @Synchronized // the service and the Ad blocking screen can both start it; they must not write the same file at once
     fun refresh(c: Context, force: Boolean = false): Boolean {
         var changed = false
         for (pk in packs) {
