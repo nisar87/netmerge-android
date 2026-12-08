@@ -22,6 +22,8 @@ object SpeedTest {
     private val downAt = java.util.concurrent.atomic.AtomicInteger(0)
     private const val UP = "https://speed.cloudflare.com/__up"
     const val CONNS = 16
+    /** How long uploads still under way at a test's end may take to finish (and count). */
+    const val GRACE_MS = 6_000L
 
     /** Where the test is now, for the screen (and a test script): a phase, its speed right now, and the results so far. */
     data class Row(val label: String, val down: Double = 0.0, val up: Double = 0.0, val error: String? = null)
@@ -117,11 +119,16 @@ object SpeedTest {
         val deadline = t0 + ((secs + 2) * 1000).toLong() // 2 s to get going, not counted
         val chunk = ByteArray(64 shl 10) { (it * 31).toByte() }
         val open = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>() // uploads under way
+        val busy = java.util.concurrent.atomic.AtomicInteger() // upload requests under way
+        val lastDone = AtomicLong(0L) // when the last counted upload request was finished
         val workers = nets.flatMap { (net, n) ->
             List(n) {
                 thread(name = "speedtest") {
                     val buf = ByteArray(64 shl 10)
-                    var upSize = 256L shl 10 // one upload request's size: starts small, grows on a fast line
+                    // one upload request's size: starts small (64 KB; it was 256 KB, which on a slow uplink never
+                    // finished in time: 8 connections x 256 KB is 2 MB, over 10 s below about 1.6 Mbps, so the test
+                    // counted nothing and said "upload failed: SocketTimeoutException"), grows on a fast line
+                    var upSize = 64L shl 10
                     while (SystemClock.elapsedRealtime() < deadline && !stop.get()) {
                         try {
                             val di = downAt.get()
@@ -129,6 +136,9 @@ object SpeedTest {
                             c.connectTimeout = 8_000
                             c.readTimeout = 8_000
                             if (upload) {
+                                // the answer comes only when the server has the whole body, which can still be on its
+                                // way in the phone's buffers when the last write returns
+                                c.readTimeout = 20_000
                                 // an upload counts when the server has it all (its answer), not when it is handed to
                                 // the phone's buffers: those take megabytes in a moment, so the old way counted fast
                                 // at first and then nothing on a slow line, and a body cut short at the end raised
@@ -138,27 +148,35 @@ object SpeedTest {
                                 c.setFixedLengthStreamingMode(upSize)
                                 c.setRequestProperty("Content-Type", "application/octet-stream")
                                 open.add(c)
-                                val began = SystemClock.elapsedRealtime()
-                                c.outputStream.use { out ->
-                                    var sent = 0L
-                                    while (sent < upSize) {
-                                        if (stop.get()) throw java.io.InterruptedIOException("stopped")
-                                        val k = minOf(chunk.size.toLong(), upSize - sent).toInt()
-                                        out.write(chunk, 0, k); sent += k
-                                        perNet[net]!!.addAndGet(k.toLong()) // data used: all that was sent, finished or not
+                                busy.incrementAndGet()
+                                try {
+                                    val began = SystemClock.elapsedRealtime()
+                                    c.outputStream.use { out ->
+                                        var sent = 0L
+                                        while (sent < upSize) {
+                                            if (stop.get()) throw java.io.InterruptedIOException("stopped")
+                                            val k = minOf(chunk.size.toLong(), upSize - sent).toInt()
+                                            out.write(chunk, 0, k); sent += k
+                                            perNet[net]!!.addAndGet(k.toLong()) // data used: all that was sent, finished or not
+                                        }
                                     }
-                                }
-                                val code = c.responseCode
-                                open.remove(c)
-                                if (code in 200..299) {
-                                    if (SystemClock.elapsedRealtime() <= deadline) {
-                                        bytes.addAndGet(upSize)
+                                    val code = c.responseCode
+                                    open.remove(c)
+                                    if (code in 200..299) {
+                                        // also counted when it ends in the grace time after the deadline (below): the
+                                        // speed is then over the time until the last one ended
+                                        if (!stop.get()) {
+                                            bytes.addAndGet(upSize)
+                                            lastDone.set(SystemClock.elapsedRealtime())
+                                        }
+                                        // fast line: bigger requests (fewer round trips); slow line: they stay small
+                                        if (SystemClock.elapsedRealtime() - began < 1500 && upSize < (8L shl 20)) upSize *= 2
+                                    } else {
+                                        lastError = "server answered $code"
+                                        SystemClock.sleep(200)
                                     }
-                                    // fast line: bigger requests (fewer round trips); slow line: they stay small
-                                    if (SystemClock.elapsedRealtime() - began < 1500 && upSize < (8L shl 20)) upSize *= 2
-                                } else {
-                                    lastError = "server answered $code"
-                                    SystemClock.sleep(200)
+                                } finally {
+                                    busy.decrementAndGet(); open.remove(c)
                                 }
                             } else {
                                 if (c.responseCode !in 200..299) {
@@ -207,7 +225,15 @@ object SpeedTest {
             now(if (t > ta) (b - ba) * 8.0 / ((t - ta) / 1000.0) / 1e6 else 0.0, (t - t0).toDouble() / (deadline - t0))
             if (at2s < 0 && t - t0 >= 2000) { at2s = b; t2 = t }
         }
-        val end = SystemClock.elapsedRealtime()
+        var end = SystemClock.elapsedRealtime()
+        if (upload && !stop.get()) {
+            // uploads under way at the deadline get up to GRACE_MS to finish and are counted, over the time they took:
+            // on a slow uplink one request can take longer than the whole test (the result was "0.0 up")
+            val until = end + GRACE_MS
+            while (busy.get() > 0 && SystemClock.elapsedRealtime() < until && !stop.get()) SystemClock.sleep(100)
+            end = maxOf(end, minOf(lastDone.get(), until))
+            if (at2s < 0) { at2s = 0; t2 = t0 } // too slow for even one request in the first 2 s
+        }
         val total = bytes.get()
         open.forEach { runCatching { it.disconnect() } } // uploads still under way: their workers end now
         workers.forEach { it.join(3000) }
