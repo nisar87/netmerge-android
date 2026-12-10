@@ -137,14 +137,29 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
         }
     }
 
-    /** How long the lost network was up, its last signal strength and whether the screen was on, for the log. */
+    /** How long the lost network was up, its last signal strength, whether the screen was on and Doze, for the log. */
     private fun lostDetails(kind: Kind): String = runCatching {
         val up = upSince.remove(kind)?.let { "after ${(SystemClock.elapsedRealtime() - it) / 1000} s up" } ?: "after ? s up"
         val sig = signal.remove(kind)?.let { "last signal $it${if (kind == Kind.WIFI) " dBm" else ""}" } ?: "signal not said"
         val on = band.remove(kind)?.let { ", on ${it.substringBefore(',')}" } ?: ""
-        val screen = ctx.getSystemService(android.os.PowerManager::class.java)?.isInteractive
-        " ($up, $sig$on, screen ${if (screen == true) "on" else if (screen == false) "off" else "?"})"
+        val pm = ctx.getSystemService(android.os.PowerManager::class.java)
+        val screen = pm?.isInteractive
+        " ($up, $sig$on, screen ${if (screen == true) "on" else if (screen == false) "off" else "?"}${dozeState(pm)})"
     }.getOrElse { "" }
+
+    /**
+     * ", dozing" / ", light doze" / ", power saving" when the phone is in one of those, for the lost line: Wi-Fi was
+     * lost every 6 to 10 minutes with the screen off, strong signal, same band each time (beta.19); this shows whether
+     * that goes with Android's Doze windows.
+     */
+    private fun dozeState(pm: android.os.PowerManager?): String = runCatching {
+        if (pm == null) return ""
+        val parts = mutableListOf<String>()
+        if (pm.isDeviceIdleMode) parts += "dozing"
+        else if (android.os.Build.VERSION.SDK_INT >= 33 && pm.isDeviceLightIdleMode) parts += "light doze"
+        if (pm.isPowerSaveMode) parts += "power saving"
+        parts.joinToString("") { ", $it" }
+    }.getOrDefault("")
 
     /** "5 GHz, Wi-Fi 6" from what Android says about a Wi-Fi network (no names or addresses), or null. */
     private fun wifiBand(caps: NetworkCapabilities): String? = runCatching {
