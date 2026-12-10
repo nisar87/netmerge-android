@@ -307,21 +307,24 @@ func dest(id stack.TransportEndpointID) (net.IP, int) {
 	return net.IP(id.LocalAddress.AsSlice()), int(id.LocalPort)
 }
 
-// dial opens a connection to the destination on the network the splitter picks; if that fails, on the others.
+// dial opens a connection to the destination on the network the splitter picks; if that fails, on each of the
+// others in turn (best first). (It used to ask the splitter again up to 4 times: with one network at a large share it
+// answered the same network each time, so a failure there never tried the other one; in reports most minutes with
+// "tcp.allfailed" had failures on one network only.)
 func (e *Engine) dial(proto string, ip net.IP, port int) (net.Conn, split.Net, error) {
 	v6 := ip.To4() == nil
 	addr := net.JoinHostPort(ip.String(), strconv.Itoa(port))
-	tried := map[string]bool{}
+	var order []split.Net
+	if n, ok := e.Split.Pick(v6); ok {
+		order = append(order, n)
+		for _, r := range e.Split.Ranked(v6) {
+			if r.Name != n.Name {
+				order = append(order, r)
+			}
+		}
+	}
 	var lastErr error
-	for i := 0; i < 4; i++ {
-		n, ok := e.Split.Pick(v6)
-		if !ok {
-			break
-		}
-		if tried[n.Name] {
-			continue
-		}
-		tried[n.Name] = true
+	for _, n := range order {
 		// 5 s: a working network answers far sooner; a network that is going away should not hold the app long,
 		// the next try goes to another network.
 		d := net.Dialer{Timeout: 5 * time.Second, Control: control(proto, n.Handle)}
@@ -340,7 +343,7 @@ func (e *Engine) dial(proto string, ip net.IP, port int) (net.Conn, split.Net, e
 		lastErr = err
 	}
 	e.fails.Add(1)
-	if len(tried) == 0 {
+	if len(order) == 0 {
 		events.Count(proto + ".nonetwork" + map[bool]string{true: "6", false: "4"}[v6])
 	} else {
 		events.Count(proto + ".allfailed")

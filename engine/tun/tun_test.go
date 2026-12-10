@@ -88,3 +88,32 @@ func TestHiddenIPv6IsNotAFailure(t *testing.T) {
 		t.Fatalf("logged as failed: %q", log)
 	}
 }
+
+// A connection that fails on the network the splitter picked is tried on every other network before the app is told
+// it failed, even when the picked network has by far the largest share (it used to ask the splitter again, which
+// answered the same network: reports had "tcp.allfailed" with failures on one network only).
+func TestFailedDialTriesEveryNetwork(t *testing.T) {
+	e := &Engine{conns: map[net.Conn]int64{}}
+	e.Split.SetNets([]split.Net{{Name: "wifi", Handle: 1, V4: true}, {Name: "mobile", Handle: 2, V4: true}})
+	// a port nothing listens on: refused on every network (tests use the normal route for both)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	events.Flush("x")
+	events.Drain()
+	for i := 0; i < 6; i++ {
+		if _, _, err := e.dial("tcp", net.ParseIP("127.0.0.1"), port); err == nil {
+			t.Fatal("dial worked")
+		}
+	}
+	events.Flush("connections that failed (last minute)")
+	log := events.Drain()
+	for _, want := range []string{"tcp.wifi.refused=6", "tcp.mobile.refused=6", "tcp.allfailed=6"} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("%s not in %q", want, log)
+		}
+	}
+}
