@@ -65,6 +65,8 @@ type Engine struct {
 	// that failed: it is intended, and once a minute it filled the "connections that failed" line in reports.
 	v6hidden atomic.Int64
 	began    time.Time
+	// dialing: app TCP connections waiting for their outgoing connection (see startDial)
+	dialing atomic.Int32
 	// netsSaid: the networks last written to the log; Android often tells the same networks several times within a
 	// second, and each was logged (five identical "networks now" lines in a row in reports)
 	netsSaid string
@@ -375,6 +377,28 @@ func (e *Engine) dialRanked(proto string, ip net.IP, port int) (net.Conn, split.
 	return nil, split.Net{}, lastErr
 }
 
+// maxDialing: how many app TCP connections may wait for their outgoing connection at once. The engine's stack has
+// already accepted each (the app thinks it is connected and starts sending into its 256 KB buffer), so every waiting
+// one holds memory until its dial ends, up to 5 s per network. In a report an app opened about 5400 connections in
+// a minute that timed out on both networks: 686 goroutines and the heap went from 29 MB to 391 MB, and the user
+// stopped NetMerge a minute later. Normal use has a few dozen at most (a dial takes well under a second).
+var maxDialing int32 = 256
+
+// startDial says whether an app's TCP connection may dial now; past maxDialing it is closed at once (counted as
+// "tcp.busy"), and the app tries again later. The caller lowers e.dialing when its dial ends.
+func (e *Engine) startDial() bool {
+	if e.dialing.Add(1) > maxDialing {
+		e.dialing.Add(-1)
+		e.fails.Add(1)
+		events.Count("tcp.busy")
+		return false
+	}
+	return true
+}
+
+// Dialing: app TCP connections waiting for their outgoing connection now.
+func (e *Engine) Dialing() int32 { return e.dialing.Load() }
+
 // HandleTCP and HandleUDP are called from the stack's packet loop: they must return at once.
 func (e *Engine) HandleTCP(c adapter.TCPConn) { go e.relayTCP(c) }
 
@@ -392,7 +416,11 @@ func (e *Engine) relayTCP(c adapter.TCPConn) {
 		}
 		ip = e.upstream()
 	}
+	if !e.startDial() {
+		return
+	}
 	out, n, err := e.dial("tcp", ip, port)
+	e.dialing.Add(-1)
 	if err != nil {
 		return
 	}

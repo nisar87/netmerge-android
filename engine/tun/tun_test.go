@@ -117,3 +117,34 @@ func TestFailedDialTriesEveryNetwork(t *testing.T) {
 		}
 	}
 }
+
+// Past maxDialing app connections waiting for their dial, a new one is refused at once and counted as "tcp.busy"
+// (a report had about 5400 connections in a minute timing out on both networks, and the heap went to 391 MB); one
+// that ends frees its place.
+func TestDialingIsLimited(t *testing.T) {
+	old := maxDialing
+	maxDialing = 3
+	defer func() { maxDialing = old }()
+	e := &Engine{conns: map[net.Conn]int64{}}
+	events.Flush("x")
+	events.Drain()
+	for i := 0; i < 3; i++ {
+		if !e.startDial() {
+			t.Fatalf("dial %d refused below the limit", i)
+		}
+	}
+	if e.startDial() || e.startDial() {
+		t.Fatal("dial allowed past the limit")
+	}
+	if e.Dialing() != 3 || e.Fails() != 2 {
+		t.Fatalf("dialing %d, fails %d", e.Dialing(), e.Fails())
+	}
+	e.dialing.Add(-1)
+	if !e.startDial() {
+		t.Fatal("a freed place was not used")
+	}
+	events.Flush("connections that failed (last minute)")
+	if log := events.Drain(); !strings.Contains(log, "tcp.busy=2") {
+		t.Fatalf("tcp.busy=2 not in %q", log)
+	}
+}
