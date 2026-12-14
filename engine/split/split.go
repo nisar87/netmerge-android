@@ -52,6 +52,10 @@ type line struct {
 	retry    float64 // seconds at a trickle before the next second chance (0: retryFirst)
 	grace    float64 // seconds left of a second chance
 	good     float64 // seconds in a row at a full share (after goodFor, a later trickle starts again at retryFirst)
+	// slowAns: it was judged slow to answer at the last tick. It then has to answer clearly quicker (slowAnswerLeave)
+	// before it gets its share back: with one bar for both ways, a network answering at about 4× the quickest went
+	// between a trickle and a full share every few seconds (seen on two phones, many times an hour).
+	slowAns bool
 }
 
 // Splitter hands out networks to new connections.
@@ -80,7 +84,11 @@ const (
 	// 0.09 s was cut to a trickle, though it was the faster network for pages)
 	slowAnswer    = 4.0
 	slowAnswerMin = 0.3
-	answersNeeded = 3 // answers seen before a network is judged by them
+	// slowAnswerLeave, slowAnswerLeaveMin: the bar a network judged slow to answer must get under to be judged quick
+	// enough again (see line.slowAns)
+	slowAnswerLeave    = 3.0
+	slowAnswerLeaveMin = 0.2
+	answersNeeded      = 3 // answers seen before a network is judged by them
 	// judged: seconds of open connections after which a network's speed counts as known even without 2 MB
 	judged = 20.0
 	// slowPart: a network slower than this part of the fastest gets only a trickle of new connections (1 in
@@ -174,6 +182,10 @@ func (s *Splitter) Tick(seconds float64) {
 		if l.cap < minCap {
 			l.cap = minCap
 		}
+	}
+	_, quickest := s.bests(false)
+	for _, l := range s.lines {
+		l.slowAns = l.slowToAnswer(quickest)
 	}
 	s.secondChances(seconds)
 	s.noteModes()
@@ -303,9 +315,14 @@ func (s *Splitter) bests(v6 bool) (fastest, quickest float64) {
 	return
 }
 
-// slowToAnswer: it takes far longer than the quickest network to open a connection.
+// slowToAnswer: it takes far longer than the quickest network to open a connection. A network already judged slow
+// to answer stays so until it answers clearly quicker (see line.slowAns).
 func (l *line) slowToAnswer(quickest float64) bool {
-	return l.answers >= answersNeeded && quickest > 0 && l.rtt > slowAnswer*quickest && l.rtt-quickest > slowAnswerMin
+	times, least := slowAnswer, slowAnswerMin
+	if l.slowAns {
+		times, least = slowAnswerLeave, slowAnswerLeaveMin
+	}
+	return l.answers >= answersNeeded && quickest > 0 && l.rtt > times*quickest && l.rtt-quickest > least
 }
 
 // weight is a network's share of new connections: its learned speed, or a trickle when it has shown that it is far
