@@ -430,3 +430,51 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+// A network judged slow to answer keeps its trickle while it answers at about the bar, and gets its share back only
+// when it answers clearly quicker (seen on two phones: mobile data answering at about 4× Wi-Fi's time went between a
+// trickle and a full share every few seconds).
+func TestSlowToAnswerDoesNotFlap(t *testing.T) {
+	var s Splitter
+	var notes []string
+	s.Note = func(m string) { notes = append(notes, m) }
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
+	for i := 0; i < 5; i++ {
+		s.Answered("wifi", 200*time.Millisecond)
+		s.Answered("mobile", time.Second)
+	}
+	s.Tick(1)
+	mobile := s.lines[1]
+	if !mobile.slowAns {
+		t.Fatalf("mobile answering in 1 s next to 0.2 s not judged slow: %q", notes)
+	}
+	// it answers at 3.75× now: below the bar to be judged slow, but not clearly quicker
+	mobile.rtt = 0.75
+	for i := 0; i < 5; i++ {
+		s.Tick(1)
+	}
+	if !mobile.slowAns || shareOf(&s, "mobile") > 0.1 {
+		t.Fatalf("mobile at 3.75× the quickest got its share back: share %.2f, notes %q", shareOf(&s, "mobile"), notes)
+	}
+	// clearly quicker: its share is back
+	mobile.rtt = 0.5
+	s.Tick(1)
+	if mobile.slowAns || shareOf(&s, "mobile") < 0.3 {
+		t.Fatalf("mobile at 2.5× the quickest still cut: share %.2f, notes %q", shareOf(&s, "mobile"), notes)
+	}
+	// and at 3.75× again it keeps it
+	mobile.rtt = 0.75
+	s.Tick(1)
+	if mobile.slowAns {
+		t.Fatalf("mobile at 3.75× cut again: %q", notes)
+	}
+	n := 0
+	for _, m := range notes {
+		if contains(m, "mobile: ") {
+			n++
+		}
+	}
+	if n != 2 { // trickle, then its share back
+		t.Fatalf("mobile's treatment changed %d times, want 2: %q", n, notes)
+	}
+}
