@@ -51,7 +51,8 @@ type line struct {
 	trickled float64 // seconds in a row at a trickle for being much slower
 	retry    float64 // seconds at a trickle before the next second chance (0: retryFirst)
 	grace    float64 // seconds left of a second chance
-	good     float64 // seconds in a row at a full share (after goodFor, a later trickle starts again at retryFirst)
+	good     float64 // seconds at a full share carrying data (after goodFor, a later trickle starts again at retryFirst)
+	rate     float64 // bytes per second it received at the last tick
 	// slowAns: it was judged slow to answer at the last tick. It then has to answer clearly quicker (slowAnswerLeave)
 	// before it gets its share back: with one bar for both ways, a network answering at about 4× the quickest went
 	// between a trickle and a full share every few seconds (seen on two phones, many times an hour).
@@ -156,6 +157,7 @@ func (s *Splitter) Tick(seconds float64) {
 	}
 	for i, l := range s.lines {
 		rate := rates[i]
+		l.rate = rate
 		busy := l.active.Load() > 0
 		if busy {
 			l.busy += seconds
@@ -220,7 +222,12 @@ func (s *Splitter) secondChances(seconds float64) {
 			}
 		case "full share":
 			l.trickled = 0
-			l.good += seconds
+			// Only seconds in which it carried data count: in a quiet spell nothing is judged, so a network keeps the
+			// speed a second chance lent it, and counting those seconds started the waits over after every quiet
+			// minute (seen on a phone: slow mobile data got a second chance about every minute).
+			if l.rate >= idleBps {
+				l.good += seconds
+			}
 			if l.good >= goodFor {
 				l.retry = 0
 			}

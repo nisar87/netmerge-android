@@ -478,3 +478,32 @@ func TestSlowToAnswerDoesNotFlap(t *testing.T) {
 		t.Fatalf("mobile's treatment changed %d times, want 2: %q", n, notes)
 	}
 }
+
+// A second chance that a quiet spell leaves unjudged is not a success: the network kept the share the chance lent it
+// only because nothing moved, so the waits between chances keep growing (seen on a phone: slow mobile data went
+// between a trickle and a full share about every minute, and each quiet minute at its lent share started the waits
+// over at 30 s).
+func TestQuietSpellAfterSecondChanceKeepsBackOff(t *testing.T) {
+	s, wrx, mrx := trickledWifi(t)
+	chances := 0
+	s.Note = func(m string) {
+		if contains(m, "wifi: second chance") {
+			chances++
+		}
+	}
+	for i := 0; i < 1800; i++ {
+		if i%120 < 70 { // a quiet spell: mobile data moves 60 KB/s, Wi-Fi nothing
+			mrx.Add(60_000)
+		} else { // busy: Wi-Fi still carries only 1 KB/s
+			wrx.Add(1_000)
+			mrx.Add(700_000)
+		}
+		s.Tick(1)
+	}
+	if chances > 8 {
+		t.Fatalf("slow Wi-Fi got %d second chances in half an hour, want the waits to keep growing (at most 8)", chances)
+	}
+	if chances == 0 {
+		t.Fatalf("slow Wi-Fi never got a second chance")
+	}
+}
