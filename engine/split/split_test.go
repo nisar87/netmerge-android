@@ -1,6 +1,7 @@
 package split
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -505,5 +506,45 @@ func TestQuietSpellAfterSecondChanceKeepsBackOff(t *testing.T) {
 	}
 	if chances == 0 {
 		t.Fatalf("slow Wi-Fi never got a second chance")
+	}
+}
+
+// A network that comes back is not "the fastest" by its guessed speed: the other network, measured slower than that
+// guess, keeps its share (seen on a phone: each time mobile data came back, Wi-Fi measured at 54 KB/s was cut to a
+// trickle next to mobile's guessed 1024 KB/s, until a second chance 30 s later).
+func TestReturningNetworksGuessDoesNotTrickleOthers(t *testing.T) {
+	s := &Splitter{}
+	var notes []string
+	s.Note = func(m string) { notes = append(notes, m) }
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
+	wrx, _, _ := s.Counter("wifi")
+	mrx, _, _ := s.Counter("mobile")
+	for i := 0; i < 300; i++ { // both learned at about 60 KB/s
+		wrx.Add(60_000)
+		mrx.Add(60_000)
+		s.Tick(1)
+	}
+	s.SetNets([]Net{{Name: "wifi", V4: true}}) // mobile lost
+	s.Tick(1)
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}}) // and back
+	notes = nil
+	s.Tick(1)
+	for _, n := range notes {
+		if contains(n, "wifi: trickle") {
+			t.Fatalf("Wi-Fi cut to a trickle by the returning network's guessed speed: %q", notes)
+		}
+	}
+	if sh := shareOf(s, "wifi"); sh < 0.04 {
+		t.Fatalf("Wi-Fi share %.3f next to a network still learning", sh)
+	}
+	// once mobile shows it really is far faster, Wi-Fi is cut to a trickle as before
+	mrx2, _, _ := s.Counter("mobile")
+	for i := 0; i < 25; i++ {
+		wrx.Add(40_000)
+		mrx2.Add(3_000_000)
+		s.Tick(1)
+	}
+	if !contains(fmt.Sprint(notes), "wifi: trickle: much slower") {
+		t.Fatalf("Wi-Fi not trickled once mobile was measured far faster: %q", notes)
 	}
 }
