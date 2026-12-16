@@ -242,7 +242,7 @@ func (l *line) modeOf(fastest, quickest float64) string {
 		return "trickle: slow to answer"
 	case l.grace > 0:
 		return "second chance"
-	case l.rx.Load() <= measured && l.busy < judged:
+	case l.learning():
 		return "learning"
 	case l.cap < slowPart*fastest:
 		return "trickle: much slower"
@@ -306,13 +306,21 @@ func (s *Splitter) Pick(v6 bool) (n Net, ok bool) {
 // measured: a network has carried enough to have shown its speed (before that it is never cut to a trickle).
 const measured = 2 << 20
 
-// bests: the highest learned speed and the quickest answer time among the networks for this kind of address.
+// learning: it has not shown its speed yet (its speed is only the guess it started with).
+func (l *line) learning() bool {
+	return l.rx.Load() <= measured && l.busy < judged
+}
+
+// bests: the highest learned speed and the quickest answer time among the networks for this kind of address. A
+// network still learning does not count for the fastest: its speed is a guess (1 MB/s or the others' average), and
+// other networks were judged "much slower" than that guess (seen on a phone: each time mobile data came back, Wi-Fi
+// at a measured 54 KB/s was cut to a trickle next to mobile's guessed 1024 KB/s).
 func (s *Splitter) bests(v6 bool) (fastest, quickest float64) {
 	for _, l := range s.lines {
 		if (v6 && !l.V6) || (!v6 && !l.V4) {
 			continue
 		}
-		if l.cap > fastest {
+		if l.cap > fastest && !l.learning() {
 			fastest = l.cap
 		}
 		if l.answers >= answersNeeded && (quickest == 0 || l.rtt < quickest) {
@@ -339,7 +347,7 @@ func (l *line) weight(fastest, quickest float64) float64 {
 		// (a network proven the fastest by what it carried keeps its share however long it takes to answer)
 		return fastest / trickle
 	}
-	if l.rx.Load() <= measured && l.busy < judged {
+	if l.learning() {
 		// not shown its speed yet: at least a fifth of new connections, so it gets the chance
 		return math.Max(l.cap, fastest/4)
 	}
@@ -411,7 +419,7 @@ func (s *Splitter) Stats() []Stat {
 	defer s.mu.Unlock()
 	total, fastest, quickest := 0.0, 0.0, 0.0
 	for _, l := range s.lines {
-		if l.cap > fastest {
+		if l.cap > fastest && !l.learning() {
 			fastest = l.cap
 		}
 		if l.answers >= answersNeeded && (quickest == 0 || l.rtt < quickest) {
