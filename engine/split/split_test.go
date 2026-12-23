@@ -548,3 +548,57 @@ func TestReturningNetworksGuessDoesNotTrickleOthers(t *testing.T) {
 		t.Fatalf("Wi-Fi not trickled once mobile was measured far faster: %q", notes)
 	}
 }
+
+// A network judged much slower keeps its trickle while its speed hovers about the bar, and gets its share back only
+// when it is clearly faster (seen on a phone: Wi-Fi at about 15% of mobile's speed went between a trickle and a full
+// share every 2 to 4 seconds).
+func TestMuchSlowerDoesNotFlap(t *testing.T) {
+	var s Splitter
+	var notes []string
+	s.Note = func(m string) { notes = append(notes, m) }
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
+	wifi, mobile := s.lines[0], s.lines[1]
+	for _, l := range s.lines {
+		l.busy = judged + 1 // both have shown their speed
+	}
+	mobile.cap = 600 << 10
+	wifi.cap = 80 << 10
+	s.Tick(1)
+	if !wifi.slowSpd {
+		t.Fatalf("wifi at 13%% of mobile's speed not judged much slower: %q", notes)
+	}
+	// about the bar: 16% then 14%, back and forth
+	for i := 0; i < 10; i++ {
+		mobile.cap = 600 << 10
+		if i%2 == 0 {
+			wifi.cap = 96 << 10
+		} else {
+			wifi.cap = 84 << 10
+		}
+		s.Tick(1)
+		if !wifi.slowSpd || shareOf(&s, "wifi") > 0.1 {
+			t.Fatalf("wifi at %.0f%% of mobile's speed got its share back: share %.2f, notes %q",
+				100*wifi.cap/mobile.cap, shareOf(&s, "wifi"), notes)
+		}
+	}
+	// clearly faster: its share is back, and at 16% it keeps it
+	mobile.cap, wifi.cap = 600<<10, 150<<10
+	s.Tick(1)
+	if wifi.slowSpd || shareOf(&s, "wifi") < 0.15 {
+		t.Fatalf("wifi at 25%% of mobile's speed still cut: share %.2f, notes %q", shareOf(&s, "wifi"), notes)
+	}
+	mobile.cap, wifi.cap = 600<<10, 96<<10
+	s.Tick(1)
+	if wifi.slowSpd {
+		t.Fatalf("wifi at 16%% cut again: %q", notes)
+	}
+	n := 0
+	for _, m := range notes {
+		if contains(m, "wifi: trickle") || contains(m, "wifi: full share") {
+			n++
+		}
+	}
+	if n != 2 { // trickle, then its share back
+		t.Fatalf("wifi's treatment changed %d times, want 2: %q", n, notes)
+	}
+}

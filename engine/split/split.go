@@ -57,6 +57,10 @@ type line struct {
 	// before it gets its share back: with one bar for both ways, a network answering at about 4× the quickest went
 	// between a trickle and a full share every few seconds (seen on two phones, many times an hour).
 	slowAns bool
+	// slowSpd: it was judged much slower at the last tick. It then has to reach slowPartLeave of the fastest before it
+	// gets its share back: with one bar for both ways, Wi-Fi at about 15% of mobile's speed went between a trickle
+	// and a full share every 2 to 4 seconds (seen on a phone, 16 times in two minutes).
+	slowSpd bool
 }
 
 // Splitter hands out networks to new connections.
@@ -96,7 +100,10 @@ const (
 	// trickle), enough to notice when it gets faster. With a full share it only delays downloads: their last pieces
 	// wait for it (seen on the phone with mobile data at about 1 Mbps next to 60 Mbps Wi-Fi).
 	slowPart = 0.15
-	trickle  = 32
+	// slowPartLeave: the part of the fastest a network judged much slower must reach to get its share back (see
+	// line.slowSpd)
+	slowPartLeave = 0.2
+	trickle       = 32
 	// second chances for a network at a trickle for being much slower (see line.trickled)
 	retryFirst = 30.0
 	retryMax   = 600.0
@@ -185,9 +192,10 @@ func (s *Splitter) Tick(seconds float64) {
 			l.cap = minCap
 		}
 	}
-	_, quickest := s.bests(false)
+	fastest, quickest := s.bests(false)
 	for _, l := range s.lines {
 		l.slowAns = l.slowToAnswer(quickest)
+		l.slowSpd = !l.learning() && l.muchSlower(fastest)
 	}
 	s.secondChances(seconds)
 	s.noteModes()
@@ -244,7 +252,7 @@ func (l *line) modeOf(fastest, quickest float64) string {
 		return "second chance"
 	case l.learning():
 		return "learning"
-	case l.cap < slowPart*fastest:
+	case l.muchSlower(fastest):
 		return "trickle: much slower"
 	}
 	return "full share"
@@ -330,6 +338,16 @@ func (s *Splitter) bests(v6 bool) (fastest, quickest float64) {
 	return
 }
 
+// muchSlower: its learned speed is far below the fastest network's. A network already judged much slower stays so
+// until it reaches slowPartLeave of the fastest (see line.slowSpd).
+func (l *line) muchSlower(fastest float64) bool {
+	part := slowPart
+	if l.slowSpd {
+		part = slowPartLeave
+	}
+	return l.cap < part*fastest
+}
+
 // slowToAnswer: it takes far longer than the quickest network to open a connection. A network already judged slow
 // to answer stays so until it answers clearly quicker (see line.slowAns).
 func (l *line) slowToAnswer(quickest float64) bool {
@@ -351,7 +369,7 @@ func (l *line) weight(fastest, quickest float64) float64 {
 		// not shown its speed yet: at least a fifth of new connections, so it gets the chance
 		return math.Max(l.cap, fastest/4)
 	}
-	if l.cap < slowPart*fastest {
+	if l.muchSlower(fastest) {
 		return fastest / trickle
 	}
 	return l.cap
