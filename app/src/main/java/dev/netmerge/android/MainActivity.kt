@@ -77,7 +77,8 @@ class MainActivity : ComponentActivity() {
     /**
      * A link shared to "Download with NetMerge" (or a finished download's notification tapped): starts a fast download
      * and shows it on the Speed tab. Tests: am start -a android.intent.action.SEND -t text/plain
-     * --es android.intent.extra.TEXT <link> -n dev.netmerge.android/.ShareDownload [--ez wifionly true].
+     * --es android.intent.extra.TEXT <link> -n dev.netmerge.android/.ShareDownload [--ez wifionly true]
+     * [--ei slowmobilekbps 8000: mobile data held slow, to check the end].
      */
     private fun downloadIntent(intent: Intent) {
         intent.getStringExtra(EXTRA_OPEN_DOWNLOAD)?.let { u ->
@@ -97,7 +98,7 @@ class MainActivity : ComponentActivity() {
         EventLog.add(this, "ui: a link was shared to download")
         tabRequest.value = "test"
         if (FastDownloads.state.value.running) android.widget.Toast.makeText(this, "A download is already running. Wait for it to finish or cancel it.", android.widget.Toast.LENGTH_LONG).show()
-        else FastDownloads.start(this, link, intent.getBooleanExtra("wifionly", false))
+        else FastDownloads.start(this, link, intent.getBooleanExtra("wifionly", false), intent.getIntExtra("slowmobilekbps", 0))
     }
 
     companion object {

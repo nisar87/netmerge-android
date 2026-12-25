@@ -19,11 +19,11 @@ object FastDownloads {
     val state = mutableStateOf(FastDownload.State())
 
     /** Starts a fast download of [url] (one at a time). Returns false when one is already running. */
-    fun start(ctx: Context, url: String, wifiOnly: Boolean = false): Boolean {
+    fun start(ctx: Context, url: String, wifiOnly: Boolean = false, slowMobileKbps: Int = 0): Boolean {
         if (state.value.running) return false
         state.value = FastDownload.State(running = true, phase = "Starting")
         val i = Intent(ctx, DownloadService::class.java).putExtra(DownloadService.EXTRA_URL, url)
-            .putExtra(DownloadService.EXTRA_WIFI_ONLY, wifiOnly)
+            .putExtra(DownloadService.EXTRA_WIFI_ONLY, wifiOnly).putExtra(DownloadService.EXTRA_SLOW_MOBILE, slowMobileKbps)
         if (ctx.logged("start the download service") { ctx.startForegroundService(i) } == null) {
             state.value = FastDownload.State(finished = true, error = "NetMerge could not start the download", phase = "Could not start")
             return false
@@ -78,7 +78,7 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
         val only = if (intent.getBooleanExtra(EXTRA_WIFI_ONLY, false)) DualNetworks.Kind.WIFI else null
-        val j = FastDownload(applicationContext, url, only)
+        val j = FastDownload(applicationContext, url, only, intent.getIntExtra(EXTRA_SLOW_MOBILE, 0))
         job = j
         hold(true)
         thread(name = "fast-download") {
@@ -210,13 +210,14 @@ class DownloadService : Service() {
             java.io.File(filesDir, "download.json").writeText(JSONObject()
                 .put("done", true).put("ok", s.ok).put("error", s.error ?: "").put("size", s.size).put("bytes", s.done)
                 .put("wifi", s.wifiBytes).put("mobile", s.mobileBytes).put("secs", s.secs).put("mbps", s.mbps)
-                .put("note", s.note ?: "").put("at", System.currentTimeMillis()).toString())
+                .put("note", s.note ?: "").put("shared", s.shared).put("at", System.currentTimeMillis()).toString())
         }
     }
 
     companion object {
         const val EXTRA_URL = "dev.netmerge.android.download.URL"
         const val EXTRA_WIFI_ONLY = "dev.netmerge.android.download.WIFI_ONLY"
+        const val EXTRA_SLOW_MOBILE = "dev.netmerge.android.download.SLOW_MOBILE"
         const val ACTION_CANCEL = "dev.netmerge.android.download.CANCEL"
         private const val CHANNEL = "download"
         private const val CHANNEL_DONE = "download-done"

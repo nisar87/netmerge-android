@@ -41,7 +41,13 @@ import kotlin.concurrent.thread
  *
  * Privacy: the address and the file's name never go to NetMerge's log; only sizes, speeds, the split and error kinds.
  */
-class FastDownload(private val ctx: Context, private val url: String, private val only: DualNetworks.Kind? = null) {
+class FastDownload(
+    private val ctx: Context,
+    private val url: String,
+    private val only: DualNetworks.Kind? = null,
+    /** Tests only: mobile data held to this speed (kbit/s, all its connections together) to check the end. 0: not. */
+    private val slowMobileKbps: Int = 0,
+) {
 
     data class State(
         val running: Boolean = false,
@@ -59,6 +65,7 @@ class FastDownload(private val ctx: Context, private val url: String, private va
         val uri: Uri? = null,
         val mime: String = "",
         val secs: Double = 0.0,
+        val shared: Int = 0,          // pieces whose back part another connection took over at the end
     ) {
         val percent: Int get() = if (size > 0) (done * 100 / size).toInt().coerceIn(0, 100) else -1
     }
@@ -148,7 +155,7 @@ class FastDownload(private val ctx: Context, private val url: String, private va
                 if (total > 0) result.wifiBytes * 100 / total else 0, if (total > 0) result.mobileBytes * 100 / total else 0,
                 tailNote))
             return result.copy(running = false, finished = true, ok = true, phase = "Downloaded", secs = secs, uri = u,
-                mbps = total * 8 / secs / 1e6)
+                mbps = total * 8 / secs / 1e6, shared = steals.get())
         } catch (e: Throwable) {
             if (e is VirtualMachineError) throw e
             val why = when {
@@ -476,6 +483,8 @@ class FastDownload(private val ctx: Context, private val url: String, private va
                     m.groupValues[3].toLongOrNull()?.let { if (it != size) throw Fatal("The file changed on the server while downloading") }
                     if (info.etag != null) c.getHeaderField("ETag")?.let { if (it != info.etag) throw Fatal("The file changed on the server while downloading") }
                     myWait = (SystemClock.elapsedRealtime() - p.askedAt).coerceIn(50, 5_000)
+                    val paceFrom = SystemClock.elapsedRealtime()
+                    var paced = 0L
                     c.inputStream.use { inp ->
                         while (!cancelled.get() && fatal == null) {
                             if (k == DualNetworks.Kind.MOBILE && mobileOff != null) break
@@ -483,6 +492,12 @@ class FastDownload(private val ctx: Context, private val url: String, private va
                             val n = inp.read(buf)
                             if (n < 0) break
                             perNet[k]!!.addAndGet(n.toLong())
+                            if (slowMobileKbps > 0 && k == DualNetworks.Kind.MOBILE) {
+                                paced += n
+                                val due = paced * 8 * CONNS / slowMobileKbps.toLong() // ms this connection may take
+                                val ahead = due - (SystemClock.elapsedRealtime() - paceFrom)
+                                if (ahead > 0) Thread.sleep(ahead)
+                            }
                             if (p.firstByteAt == 0L) p.firstByteAt = SystemClock.elapsedRealtime() else p.gotSinceFirst += n
                             synchronized(p) {
                                 val use = minOf(n.toLong(), p.end - p.pos).toInt()
