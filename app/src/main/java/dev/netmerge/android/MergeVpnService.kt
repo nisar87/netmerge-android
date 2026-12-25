@@ -209,6 +209,7 @@ class MergeVpnService : VpnService() {
             if (both) "" else " (going on with what is there)")
         if (stopped || gen != generation) { event("start: given up, stop asked meanwhile"); return }
         logged("load the block lists") { Blocklists.apply(this) } // the lists already on the phone; fresh ones are fetched below
+        val metered = Settings.onDemand(this) // see setMetered below
         val pfd = Builder()
             .setSession("NetMerge")
             .setMtu(mtu)
@@ -226,6 +227,16 @@ class MergeVpnService : VpnService() {
                     .onFailure { event("an app left out is no longer installed: skipped") }
             }
             .setUnderlyingNetworks(n.all().toTypedArray())
+            // Metered or not. Android counts a VPN as metered unless told otherwise (apps targeting Android 10+), so
+            // with merging on, Play Store updates, backups and photo sync waited as if the phone were on mobile data
+            // even when Wi-Fi alone carried everything (no SIM, mobile data off, daily limit reached, roaming).
+            // setMetered(false) makes the VPN take its meteredness from the underlying networks: metered while mobile
+            // data is among them (correct: big syncs would then use mobile data too, against the daily limit), not
+            // metered while only Wi-Fi is. Not with "only when it helps": there mobile data comes and goes with
+            // traffic, so a sync allowed on Wi-Fi alone would bring mobile data in, turn the VPN metered, be stopped
+            // by Android, let mobile data go after a quiet minute, start again, and so on. Read at each start: a change
+            // of that setting counts from the next start.
+            .setMetered(metered)
             .establish()
         if (pfd == null) {
             Log.e(TAG, "ENGINE the VPN could not be started (permission?)")
@@ -266,7 +277,7 @@ class MergeVpnService : VpnService() {
         }
         MergeTileService.update(this)
         Log.i(TAG, "ENGINE started with $json")
-        event("started mtu=$mtu $json")
+        event("started mtu=$mtu ${if (metered) "metered" else "metered-as-networks"} $json")
         thread(name = "merge-stats") {
             var lastRx = -1L
             var lastAt = SystemClock.elapsedRealtime()
