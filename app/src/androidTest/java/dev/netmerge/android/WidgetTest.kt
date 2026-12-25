@@ -45,9 +45,27 @@ class WidgetTest {
                 assertEquals(c.getString(if (state == MergeWidget.State.OFF) R.string.widget_toggle_start else R.string.widget_toggle_stop), desc)
                 assertTrue(text(v, R.id.widget_speed).isNotEmpty())
                 if (state == MergeWidget.State.ON) assertEquals("80.0 Mbps", text(v, R.id.widget_speed).replace(',', '.'))
+                if (!large && state == MergeWidget.State.ON) assertTrue(text(v, R.id.widget_share).contains("70%"))
                 if (large) {
                     assertTrue(text(v, R.id.widget_today).isNotEmpty())
                     if (state == MergeWidget.State.ON) assertTrue(text(v, R.id.widget_share).contains("70%"))
+                }
+            }
+        }
+    }
+
+    /** 1x1: the button and a short word or number, in every state, also at a large font size. */
+    @Test fun tiny() {
+        for (scale in listOf(1.0f, 2.0f)) {
+            val c = app.createConfigurationContext(Configuration(app.resources.configuration).apply { fontScale = scale })
+            for (flags in listOf(Triple(true, true, false), Triple(false, false, false), Triple(false, true, true), Triple(false, true, false))) {
+                withState(flags.first, flags.second, flags.third) {
+                    if (MergeWidget.state() == MergeWidget.State.ON) MergeWidget.setNumbers(10_000_000.0, 70, 30)
+                    val rv = MergeWidget.build(c, MergeWidget.Size.TINY)
+                    lateinit var v: android.view.View
+                    InstrumentationRegistry.getInstrumentation().runOnMainSync { v = rv.apply(c, FrameLayout(c)) }
+                    assertTrue(text(v, R.id.widget_speed).isNotEmpty())
+                    if (MergeWidget.state() == MergeWidget.State.ON) assertEquals("80 Mbps", text(v, R.id.widget_speed))
                 }
             }
         }
@@ -58,10 +76,10 @@ class WidgetTest {
     @Test fun layoutsAtLargeFont() = check(2.0f)
 
     @Test fun bothSizes() {
-        // Android 12+: one RemoteViews with both sizes; before, the one for the size given
+        // Android 12+: one RemoteViews with all sizes; before, the one for the size given (every size has the button)
         val rv = MergeWidget.views(app, null)
         lateinit var v: android.view.View
         InstrumentationRegistry.getInstrumentation().runOnMainSync { v = rv.apply(app, FrameLayout(app)) }
-        assertTrue(v.findViewById<TextView>(R.id.widget_status) != null)
+        assertTrue(v.findViewById<android.view.View>(R.id.widget_toggle) != null)
     }
 }
