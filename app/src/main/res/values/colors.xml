@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="icon_background">#1E6EE6</color>
+    <!-- the widget: the app's light theme (ui/Theme.kt); Android 12+ uses the wallpaper's colours (values-v31) -->
+    <color name="widget_bg">#FFFFFFFF</color>
+    <color name="widget_text">#FF14181F</color>
+    <color name="widget_text_2">#FF5A6270</color>
+    <color name="widget_on_bg">#FF1E6EE6</color>
+    <color name="widget_on_icon">#FFFFFFFF</color>
+    <color name="widget_off_bg">#FFE6EAF0</color>
+    <color name="widget_off_icon">#FF5A6270</color>
+    <color name="widget_paused_bg">#FFE8A13A</color>
+    <color name="widget_paused_icon">#FF14181F</color>
 </resources>

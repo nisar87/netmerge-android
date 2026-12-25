@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The home-screen widget (MergeWidget.kt) -->
+    <string name="widget_name">NetMerge</string>
+    <string name="widget_description">Merging on or off, the speed now and the mobile data used</string>
+    <string name="widget_status_on">Merging</string>
+    <string name="widget_status_off">Off</string>
+    <string name="widget_status_paused">Paused (battery)</string>
+    <string name="widget_status_starting">Starting…</string>
+    <string name="widget_speed">%1$s Mbps</string>
+    <string name="widget_idle">Idle</string>
+    <string name="widget_tap_to_start">Tap the button to merge</string>
+    <string name="widget_paused_until">Back at %1$d%% battery</string>
+    <string name="widget_please_wait">Finding networks</string>
+    <string name="widget_share">Wi-Fi %1$d%% · Mobile %2$d%%</string>
+    <string name="widget_share_none">Wi-Fi and mobile: not merging</string>
+    <string name="widget_today">Mobile data today: %1$s</string>
+    <string name="widget_month">This month: %1$s of %2$d GB</string>
+    <string name="widget_toggle_start">Start merging</string>
+    <string name="widget_toggle_stop">Stop merging</string>
+    <!-- the widget picker's preview (sample numbers) -->
+    <string name="widget_preview_speed">84.2 Mbps</string>
+    <string name="widget_preview_share" formatted="false">Wi-Fi 62% · Mobile 38%</string>
+    <string name="widget_preview_today">Mobile data today: 310 MB</string>
+</resources>
