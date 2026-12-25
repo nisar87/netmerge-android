@@ -169,6 +169,17 @@ func (s *Splitter) Flow(name string) *Flow {
 }
 
 // Done forgets a connection's receiving side.
+// Nets: the networks in use now.
+func (s *Splitter) Nets() []Net {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Net, len(s.lines))
+	for i, l := range s.lines {
+		out[i] = l.Net
+	}
+	return out
+}
+
 func (s *Splitter) Done(f *Flow) {
 	if f == nil {
 		return
@@ -509,6 +520,15 @@ func (l *line) slowToAnswer(quickest float64) bool {
 // weight is a network's share of new connections: its learned speed, or a trickle when it has shown that it is far
 // slower than the fastest network, or far slower to answer.
 func (l *line) weight(fastest, quickest float64) float64 {
+	// what a new connection can expect on it: its weight shared with the connections receiving on it now. A network
+	// busy with big downloads gets fewer new connections than an idle one as fast (connections differ hugely in size,
+	// so where the few big ones landed decided most of the traffic). Half weight per receiving connection: they do
+	// not all want its full speed. For every kind of weight, a trickle too: with both networks equally busy, a
+	// trickle left unshared grew to a quarter of new connections (tests, 25 December).
+	return l.baseWeight(fastest, quickest) / (1 + 0.5*float64(l.recv))
+}
+
+func (l *line) baseWeight(fastest, quickest float64) float64 {
 	if l.slowToAnswer(quickest) && !(l.rx.Load() > measured && l.cap >= fastest) {
 		// (a network proven the fastest by what it carried keeps its share however long it takes to answer)
 		return fastest / trickle
@@ -520,11 +540,7 @@ func (l *line) weight(fastest, quickest float64) float64 {
 	if l.muchSlower(fastest) {
 		return fastest / trickle
 	}
-	// what a new connection can expect on it: its speed shared with the connections receiving on it now. A network
-	// busy with big downloads gets fewer new connections than an idle one as fast (connections differ hugely in size,
-	// so where the few big ones landed decided most of the traffic). Half weight per receiving connection: they do
-	// not all want its full speed.
-	return l.cap / (1 + 0.5*float64(l.recv))
+	return l.cap
 }
 
 // Answered records how long a network took to open a connection (TCP handshake): the time web pages wait on it.

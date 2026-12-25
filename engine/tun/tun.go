@@ -219,13 +219,13 @@ func (e *Engine) setHideV6(nets []split.Net) {
 			allV4 = false
 		}
 	}
-	e.hideMu.Lock()
+	e.hideMu.Lock() // the whole decision: SetNets and the once-a-second check (learn) both call this
+	defer e.hideMu.Unlock()
 	if hide {
 		e.v4only = time.Now()
 	} else if !e.v4only.IsZero() && time.Since(e.v4only) < keepHidingV6 {
 		hide = true // the network without IPv6 left a moment ago: it is likely back soon (see keepHidingV6)
 	}
-	e.hideMu.Unlock()
 	hide = hide && allV4
 	if e.hideV6.Swap(hide) != hide {
 		if hide {
@@ -344,6 +344,11 @@ func (e *Engine) learn() {
 		case now := <-t.C:
 			e.Split.Tick(now.Sub(last).Seconds())
 			last = now
+			if e.hideV6.Load() {
+				// kept hidden after a network without IPv6 left: shown again once keepHidingV6 has passed, also
+				// when the networks do not change again (before, it stayed hidden until the next change)
+				e.setHideV6(e.Split.Nets())
+			}
 			if n++; n%60 == 0 {
 				events.Flush("connections that failed (last minute)")
 			}
