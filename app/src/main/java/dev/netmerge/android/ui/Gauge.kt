@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
@@ -100,14 +102,17 @@ data class Segment(val part: Float, val color: Color)
  * numbers grew while the dial did not, and they overlapped the ring (seen on a Galaxy S25 Ultra).
  */
 @Composable
-fun DialGauge(mbps: Double?, max: Double, segments: List<Segment>, needle: Color, modifier: Modifier = Modifier, eyebrow: String = "COMBINED", unit: String = "Mbps down") {
+fun DialGauge(mbps: Double?, max: Double, segments: List<Segment>, needle: Color, modifier: Modifier = Modifier, eyebrow: String = "COMBINED", unit: String = "Mbps down",
+              description: String? = null) {
     val scheme = MaterialTheme.colorScheme
     val v by animateFloatAsState(((mbps ?: 0.0) / max).coerceIn(0.0, 1.0).toFloat(), tween(600), label = "dial")
     val measurer = rememberTextMeasurer()
     val tick = scheme.onSurfaceVariant
     val disc = scheme.surfaceContainerHigh
     val track = scheme.surfaceContainerHighest
-    BoxWithConstraints(modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
+    // one item for TalkBack ("Combined 12.3 Mbps down"), not the eyebrow, number and unit one by one
+    val said = description ?: "${eyebrow.lowercase().replaceFirstChar { it.uppercase() }} ${if (mbps == null) "no reading" else speedText(mbps)} $unit"
+    BoxWithConstraints(modifier.aspectRatio(1f).clearAndSetSemantics { contentDescription = said }, contentAlignment = Alignment.Center) {
         // sizes as parts of the dial's width; inside, 1 sp = 1 dp whatever the phone's font size
         val w = minOf(maxWidth, maxHeight).value
         val outer = LocalDensity.current
