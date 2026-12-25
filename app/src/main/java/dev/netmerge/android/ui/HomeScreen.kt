@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -294,16 +295,8 @@ private fun NetworkCard(n: NetLive, running: Boolean, onButAsleep: Boolean, hist
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    val icon = when {
-                        n.name == "wifi" -> Icons.Rounded.Wifi
-                        signal <= 0 && signal != -1 -> Icons.Rounded.SignalCellular0Bar
-                        signal == 1 -> Icons.Rounded.SignalCellular1Bar
-                        signal == 2 -> Icons.Rounded.SignalCellular2Bar
-                        signal == 3 -> Icons.Rounded.SignalCellular3Bar
-                        signal >= 4 -> Icons.Rounded.SignalCellular4Bar
-                        else -> Icons.Rounded.SignalCellularAlt
-                    }
-                    Icon(icon, if (n.name == "mobile" && signal >= 0) "Signal $signal of 4 bars" else null, tint = color, modifier = Modifier.size(20.dp))
+                    if (n.name == "mobile" && signal >= 0) SignalBars(signal, color, scheme.onSurfaceVariant.copy(alpha = 0.3f))
+                    else Icon(if (n.name == "wifi") Icons.Rounded.Wifi else Icons.Rounded.SignalCellularAlt, null, tint = color, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -366,3 +359,14 @@ private fun NetworkCard(n: NetLive, running: Boolean, onButAsleep: Boolean, hist
     }
 }
 
+
+/** Four bars, the first [level] of them filled (the mobile network's signal, 0-4). */
+@Composable
+private fun SignalBars(level: Int, on: Color, off: Color) {
+    Row(Modifier.size(20.dp).semantics { contentDescription = "Signal $level of 4 bars" },
+        horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
+        for (i in 1..4) {
+            Box(Modifier.width(3.5.dp).height((4 + 4 * i).dp).clip(RoundedCornerShape(1.dp)).background(if (i <= level) on else off))
+        }
+    }
+}
