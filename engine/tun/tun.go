@@ -68,7 +68,11 @@ type Engine struct {
 
 	connMu sync.Mutex
 	conns  map[net.Conn]int64 // open outgoing connections and the network handle each is bound to
-	drops  atomic.Int64
+	// live: the handles of the networks in use now (under connMu; nil: not told yet, every handle is taken). A dial
+	// that began on a network just before it left ends after SetNets closed that network's connections: without this
+	// its connection was kept, bound to a network that is gone, and the app waited on it.
+	live  map[int64]bool
+	drops atomic.Int64
 	// hideV6: a network without IPv6 is in use (often Wi-Fi), so apps are told names have no IPv6 addresses. A
 	// connection to an IPv6 address can only go to a network with IPv6: with mobile data the only one, most of
 	// the traffic (big sites are on IPv6) went to mobile data next to faster Wi-Fi (seen on a Galaxy S26 Ultra:
@@ -99,6 +103,7 @@ func StartWith(fd int, mtu int, nets []split.Net, block *dnsblock.Blocker) (*Eng
 	e.Split.SetNets(nets)
 	e.setHideV6(nets)
 	e.netsSaid = describe(nets)
+	e.live = handles(nets)
 	dev, err := fdbased.Open(strconv.Itoa(fd), uint32(mtu), 0)
 	if err != nil {
 		events.Addf("engine: the VPN device could not be opened: %v", err)
@@ -162,11 +167,9 @@ func (e *Engine) SetNets(nets []split.Net) {
 	defer e.recoverPanic("networks")
 	e.Split.SetNets(nets)
 	e.setHideV6(nets)
-	live := map[int64]bool{}
-	for _, n := range nets {
-		live[n.Handle] = true
-	}
+	live := handles(nets)
 	e.connMu.Lock()
+	e.live = live
 	var dead []net.Conn
 	for c, h := range e.conns {
 		if !live[h] {
@@ -189,6 +192,14 @@ func (e *Engine) SetNets(nets []split.Net) {
 		return
 	}
 	events.Addf("engine: networks now %s; %d connections closed (their network left)", d, len(dead))
+}
+
+func handles(nets []split.Net) map[int64]bool {
+	live := map[int64]bool{}
+	for _, n := range nets {
+		live[n.Handle] = true
+	}
+	return live
 }
 
 // setHideV6 hides IPv6 addresses from apps while any network in use has IPv4 but no IPv6: then every connection is
@@ -289,10 +300,19 @@ func (e *Engine) Open() int {
 // Drops: connections closed because their network left.
 func (e *Engine) Drops() int64 { return e.drops.Load() }
 
-func (e *Engine) track(c net.Conn, handle int64) {
+// track adds an outgoing connection; false (and the connection closed) when its network left while it was being
+// opened (see Engine.live).
+func (e *Engine) track(c net.Conn, handle int64) bool {
 	e.connMu.Lock()
-	e.conns[c] = handle
+	ok := e.live == nil || e.live[handle]
+	if ok {
+		e.conns[c] = handle
+	}
 	e.connMu.Unlock()
+	if !ok {
+		_ = c.Close()
+	}
+	return ok
 }
 
 func (e *Engine) untrack(c net.Conn) {
@@ -365,11 +385,15 @@ func (e *Engine) dial(proto string, ip net.IP, port int) (net.Conn, split.Net, e
 		d := net.Dialer{Timeout: 5 * time.Second, Control: control(proto, n.Handle)}
 		t0 := time.Now()
 		c, err := d.Dial(proto, addr)
+		if err == nil && !e.track(c, n.Handle) {
+			events.Count(proto + "." + n.Name + ".left")
+			lastErr = errNetworkLeft
+			continue
+		}
 		if err == nil {
 			if proto == "tcp" {
 				e.Split.Answered(n.Name, time.Since(t0))
 			}
-			e.track(c, n.Handle)
 			return c, n, nil
 		}
 		// (a failed connection is not counted as a slow answer: right after a network comes back its first few fail,
@@ -391,6 +415,8 @@ func (e *Engine) dial(proto string, ip net.IP, port int) (net.Conn, split.Net, e
 
 var errNoNetwork = &net.AddrError{Err: "no network can reach this address"}
 
+var errNetworkLeft = errors.New("the network left while the connection was opened")
+
 // dialRanked opens a connection on the best network (Splitter.Ranked), or the next if that fails.
 func (e *Engine) dialRanked(proto string, ip net.IP, port int) (net.Conn, split.Net, error) {
 	addr := net.JoinHostPort(ip.String(), strconv.Itoa(port))
@@ -398,8 +424,12 @@ func (e *Engine) dialRanked(proto string, ip net.IP, port int) (net.Conn, split.
 	for _, n := range e.Split.Ranked(ip.To4() == nil) {
 		d := net.Dialer{Timeout: 5 * time.Second, Control: control(proto, n.Handle)}
 		c, err := d.Dial(proto, addr)
+		if err == nil && !e.track(c, n.Handle) {
+			events.Count("dns." + n.Name + ".left")
+			lastErr = errNetworkLeft
+			continue
+		}
 		if err == nil {
-			e.track(c, n.Handle)
 			return c, n, nil
 		}
 		events.Count("dns." + n.Name + "." + reason(err))
@@ -625,10 +655,9 @@ func (e *Engine) dnsFallback(c adapter.UDPConn, q []byte, first net.IP, firstNet
 	for _, n := range nets {
 		d := net.Dialer{Timeout: 2 * time.Second, Control: control("udp", n.Handle)}
 		out, err := d.Dial("udp", addr)
-		if err != nil {
+		if err != nil || !e.track(out, n.Handle) {
 			continue
 		}
-		e.track(out, n.Handle)
 		ok := func() bool {
 			defer func() { e.untrack(out); out.Close() }()
 			if _, err := out.Write(q); err != nil {

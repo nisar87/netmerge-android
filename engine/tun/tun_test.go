@@ -169,3 +169,25 @@ func TestDNSAnswerThatFillsTheBufferIsMarkedTruncated(t *testing.T) {
 		t.Fatalf("big answer: k=%d err=%v flags=%#x, want a full buffer with TC", k, err, buf[2])
 	}
 }
+
+// A connection whose dial ended after its network left (SetNets already closed that network's connections) is
+// closed at once, not kept bound to a network that is gone.
+func TestConnectionOpenedAfterItsNetworkLeftIsClosed(t *testing.T) {
+	e := &Engine{conns: map[net.Conn]int64{}}
+	e.SetNets([]split.Net{{Name: "wifi", Handle: 1, V4: true}, {Name: "mobile", Handle: 2, V4: true}})
+	e.SetNets([]split.Net{{Name: "mobile", Handle: 2, V4: true}}) // Wi-Fi left while a dial on it was under way
+	late, latePeer := net.Pipe()
+	defer latePeer.Close()
+	if e.track(late, 1) {
+		t.Fatal("a connection on the network that left was taken")
+	}
+	if _, err := late.Write([]byte("x")); err == nil {
+		t.Fatal("the connection on the network that left was not closed")
+	}
+	ok, okPeer := net.Pipe()
+	defer okPeer.Close()
+	defer ok.Close()
+	if !e.track(ok, 2) || e.Open() != 1 {
+		t.Fatalf("a connection on mobile data was not taken (open %d)", e.Open())
+	}
+}
