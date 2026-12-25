@@ -20,7 +20,8 @@ import kotlin.concurrent.thread
  * data. This app itself is left out of the VPN, so the engine's own connections go straight to the network it picks.
  */
 class MergeVpnService : VpnService() {
-    private var nets: DualNetworks? = null
+    // read by Android's network callbacks and the stats thread too
+    @Volatile private var nets: DualNetworks? = null
     @Volatile private var stopped = false
     @Volatile private var active = false // starting or running
     @Volatile private var generation = 0 // each start gets its own number; threads of an older start stop
@@ -209,6 +210,8 @@ class MergeVpnService : VpnService() {
             if (both) "" else " (going on with what is there)")
         if (stopped || gen != generation) { event("start: given up, stop asked meanwhile"); return }
         logged("load the block lists") { Blocklists.apply(this) } // the lists already on the phone; fresh ones are fetched below
+        val metered = Settings.onDemand(this) // see setMetered below
+        val under = n.all()
         val pfd = Builder()
             .setSession("NetMerge")
             .setMtu(mtu)
@@ -225,7 +228,17 @@ class MergeVpnService : VpnService() {
                 for (pkg in Excluded.get(this@MergeVpnService)) runCatching { addDisallowedApplication(pkg) }
                     .onFailure { event("an app left out is no longer installed: skipped") }
             }
-            .setUnderlyingNetworks(n.all().toTypedArray())
+            .setUnderlyingNetworks(under.toTypedArray())
+            // Metered or not. Android counts a VPN as metered unless told otherwise (apps targeting Android 10+), so
+            // with merging on, Play Store updates, backups and photo sync waited as if the phone were on mobile data
+            // even when Wi-Fi alone carried everything (no SIM, mobile data off, daily limit reached, roaming).
+            // setMetered(false) makes the VPN take its meteredness from the underlying networks: metered while mobile
+            // data is among them (correct: big syncs would then use mobile data too, against the daily limit), not
+            // metered while only Wi-Fi is. Not with "only when it helps": there mobile data comes and goes with
+            // traffic, so a sync allowed on Wi-Fi alone would bring mobile data in, turn the VPN metered, be stopped
+            // by Android, let mobile data go after a quiet minute, start again, and so on. Read at each start: a change
+            // of that setting counts from the next start.
+            .setMetered(metered)
             .establish()
         if (pfd == null) {
             Log.e(TAG, "ENGINE the VPN could not be started (permission?)")
@@ -234,6 +247,7 @@ class MergeVpnService : VpnService() {
             return
         }
         val json = n.engineJson()
+        synchronized(netsLock) { netsGiven = netsKey(json, under) }
         val fd = pfd.detachFd().toLong()
         val err = runCatching { mobile.Mobile.start(fd, mtu.toLong(), json) }.exceptionOrNull()
         drainEngine()
@@ -258,6 +272,8 @@ class MergeVpnService : VpnService() {
             return
         }
         running = true
+        // a change while the engine started was not given to it (networksChanged waits for running): give it now
+        networksChanged()
         if (startedAt == 0L) startedAt = SystemClock.elapsedRealtime()
         retried = false
         problem = null
@@ -266,7 +282,7 @@ class MergeVpnService : VpnService() {
         }
         MergeTileService.update(this)
         Log.i(TAG, "ENGINE started with $json")
-        event("started mtu=$mtu $json")
+        event("started mtu=$mtu ${if (metered) "metered" else "metered-as-networks"} $json")
         thread(name = "merge-stats") {
             var lastRx = -1L
             var lastAt = SystemClock.elapsedRealtime()
@@ -398,14 +414,34 @@ class MergeVpnService : VpnService() {
         getSystemService(android.telephony.TelephonyManager::class.java).isNetworkRoaming
     }.getOrDefault(false)
 
+    /** Guards networksChanged; its own lock (not the service's): it is called with DualNetworks' lock held. */
+    private val netsLock = Any()
+    /** The networks last given to the engine and Android (see netsKey). */
+    private var netsGiven = ""
+
+    private fun netsKey(json: String, under: List<android.net.Network>) = json + " " + under.joinToString(",") { it.networkHandle.toString() }
+
+    /**
+     * Gives the engine and Android the networks now. Called from Android's network callbacks and from the stats
+     * thread (mobile data held or let go) at the same time; one at a time, each reading the networks inside the
+     * lock: two calls running together could read the old and the new list and give them in the wrong order,
+     * leaving the engine on networks that were no longer there. The same networks again (Android often tells them
+     * several times within a second) are not given again.
+     */
     private fun networksChanged() {
-        val n = nets ?: return
-        if (!running) return
-        val json = n.engineJson()
-        logged("give the engine the networks") { mobile.Mobile.setNetworks(json) }
-        logged("tell Android the networks") { setUnderlyingNetworks(n.all().toTypedArray()) }
-        Log.i(TAG, "ENGINE networks now $json")
-        event("networks $json")
+        synchronized(netsLock) {
+            val n = nets ?: return
+            if (!running) return
+            val json = n.engineJson()
+            val under = n.all()
+            val key = netsKey(json, under)
+            if (key == netsGiven) return
+            netsGiven = key
+            logged("give the engine the networks") { mobile.Mobile.setNetworks(json) }
+            logged("tell Android the networks") { setUnderlyingNetworks(under.toTypedArray()) }
+            Log.i(TAG, "ENGINE networks now $json")
+            event("networks $json")
+        }
     }
 
     /** Starting failed: start again once after 2 s (the earlier VPN may still have been closing), then give up. */

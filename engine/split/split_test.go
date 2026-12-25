@@ -698,3 +698,58 @@ func TestNetworkBackAfterABlipKeepsWhatWasLearned(t *testing.T) {
 		}
 	}
 }
+
+// A network where connections fail (and the other network then opens them) gets only a trickle of new connections
+// for a while, and its full share back once the failures are forgotten. It is ranked last for DNS and retries.
+func TestFailingNetworkGetsFewerConnectionsForAWhile(t *testing.T) {
+	var s Splitter
+	var notes []string
+	s.Note = func(n string) { notes = append(notes, n) }
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
+	for i := 0; i < 5; i++ {
+		s.Answered("mobile", 50*time.Millisecond)
+		s.Answered("wifi", 50*time.Millisecond)
+	}
+	for i := 0; i < 2; i++ { // a failure or two among good openings: nothing changes
+		s.Failed("wifi")
+	}
+	s.Tick(1)
+	if got := picks(&s, 100, false); got["wifi"] < 45 {
+		t.Fatalf("two failures cut Wi-Fi: %v", got)
+	}
+	for i := 0; i < 10; i++ {
+		s.Failed("wifi")
+	}
+	s.Tick(1)
+	if got := picks(&s, 330, false); got["wifi"] > 15 {
+		t.Fatalf("Wi-Fi with many failed connections still gets %v", got)
+	}
+	if r := s.Ranked(false); r[0].Name != "mobile" {
+		t.Fatalf("ranked %v, want mobile first", r)
+	}
+	if len(notes) == 0 || !contains(notes[len(notes)-1], "wifi: fewer new connections") {
+		t.Fatalf("not noted: %v", notes)
+	}
+	for i := 0; i < 120; i++ { // two quiet minutes: the failures are forgotten
+		s.Tick(1)
+	}
+	if got := picks(&s, 100, false); got["wifi"] < 45 {
+		t.Fatalf("Wi-Fi did not get its share back: %v", got)
+	}
+	if !contains(notes[len(notes)-1], "wifi: connections open on it again") {
+		t.Fatalf("recovery not noted: %v", notes)
+	}
+}
+
+// With every network failing, none is cut (there is nowhere better to send connections).
+func TestAllNetworksFailingKeepTheirShares(t *testing.T) {
+	var s Splitter
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
+	for i := 0; i < 10; i++ {
+		s.Failed("wifi")
+		s.Failed("mobile")
+	}
+	if got := picks(&s, 100, false); got["wifi"] != 50 || got["mobile"] != 50 {
+		t.Fatalf("%v", got)
+	}
+}

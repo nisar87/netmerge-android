@@ -181,7 +181,8 @@ object Diagnostics {
         s("settings", settings(c).take(4000))
         s("engine", runCatching { java.io.File(c.filesDir, "engine.json").readText() }.getOrDefault("").take(8000))
         s("log", log)
-        if (crash != null) s("crash", runCatching { crash.readText() }.getOrDefault("").take(50_000))
+        // addresses masked here too: crash texts are written as they came, and logs of older versions were not masked
+        if (crash != null) s("crash", runCatching { EventLog.scrub(crash.readText()) }.getOrDefault("").take(50_000))
         f.put("at", JSONObject().put("timestampValue", iso(System.currentTimeMillis())))
         val ok = runCatching {
             // straight on Wi-Fi when there is one, not through the VPN (which could send it on mobile data)
@@ -218,7 +219,7 @@ object Diagnostics {
                 if (t - lastStats < STATS_EVERY_MS) continue
                 lastStats = t
             }
-            out += "${iso(t)} ${l.substringAfter(' ')}"
+            out += "${iso(t)} ${EventLog.scrub(l.substringAfter(' '))}"
         }
         var text = out.joinToString("\n")
         if (text.length > MAX_LOG) text = "(older lines left out)\n" + text.takeLast(MAX_LOG)

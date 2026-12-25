@@ -42,6 +42,9 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
     // minutes with the screen off and a strong signal; a router moving the phone between bands would show here.
     private val band = ConcurrentHashMap<Kind, String>()
 
+    /** stop() was called: nothing is asked for any more (a hold from the stats thread can come just after a stop). */
+    @Volatile private var closed = false
+
     fun start() {
         for (kind in Kind.values()) hold(kind, true)
     }
@@ -63,7 +66,7 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
             log("$kind let go")
             return
         }
-        if (callbacks.containsKey(kind)) return
+        if (callbacks.containsKey(kind) || closed) return
         run {
             val request = NetworkRequest.Builder()
                 .addTransportType(kind.transport)
@@ -169,7 +172,14 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
         if (std != null) "$ghz, $std" else ghz
     }.getOrNull()
 
+    /**
+     * Lets every network go. Synchronized with hold: a hold(true) from the stats thread running at the same time as a
+     * stop (battery pause) could otherwise ask for mobile data again after the stop, and that request was never let
+     * go (mobile data kept up with merging off).
+     */
+    @Synchronized
     fun stop() {
+        closed = true
         callbacks.values.forEach { ctx.logged("let go of a network") { cm.unregisterNetworkCallback(it) } }
         callbacks.clear()
         networks.clear()

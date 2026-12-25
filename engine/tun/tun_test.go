@@ -5,6 +5,12 @@ import (
 	"strings"
 	"testing"
 
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+	"gvisor.dev/gvisor/pkg/waiter"
+
 	"github.com/nisar87/netmerge-android/engine/events"
 	"github.com/nisar87/netmerge-android/engine/split"
 )
@@ -146,5 +152,89 @@ func TestDialingIsLimited(t *testing.T) {
 	events.Flush("connections that failed (last minute)")
 	if log := events.Drain(); !strings.Contains(log, "tcp.busy=2") {
 		t.Fatalf("tcp.busy=2 not in %q", log)
+	}
+}
+
+// A DNS answer that fills the buffer may have been cut: it is marked truncated (TC), so the app asks again over TCP.
+// A normal answer is passed on as it came.
+func TestDNSAnswerThatFillsTheBufferIsMarkedTruncated(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	small := make([]byte, 300)
+	go func() { _, _ = a.Write(small) }()
+	buf := make([]byte, dnsBuf)
+	k, err := readAnswer(b, buf)
+	if err != nil || k != 300 || buf[2]&0x02 != 0 {
+		t.Fatalf("small answer: k=%d err=%v flags=%#x, want 300 bytes without TC", k, err, buf[2])
+	}
+	big := make([]byte, dnsBuf+500)
+	go func() { _, _ = a.Write(big) }()
+	k, err = readAnswer(b, buf)
+	if err != nil || k != dnsBuf || buf[2]&0x02 == 0 {
+		t.Fatalf("big answer: k=%d err=%v flags=%#x, want a full buffer with TC", k, err, buf[2])
+	}
+}
+
+// A connection whose dial ended after its network left (SetNets already closed that network's connections) is
+// closed at once, not kept bound to a network that is gone.
+func TestConnectionOpenedAfterItsNetworkLeftIsClosed(t *testing.T) {
+	e := &Engine{conns: map[net.Conn]int64{}}
+	e.SetNets([]split.Net{{Name: "wifi", Handle: 1, V4: true}, {Name: "mobile", Handle: 2, V4: true}})
+	e.SetNets([]split.Net{{Name: "mobile", Handle: 2, V4: true}}) // Wi-Fi left while a dial on it was under way
+	late, latePeer := net.Pipe()
+	defer latePeer.Close()
+	if e.track(late, 1) {
+		t.Fatal("a connection on the network that left was taken")
+	}
+	if _, err := late.Write([]byte("x")); err == nil {
+		t.Fatal("the connection on the network that left was not closed")
+	}
+	ok, okPeer := net.Pipe()
+	defer okPeer.Close()
+	defer ok.Close()
+	if !e.track(ok, 2) || e.Open() != 1 {
+		t.Fatalf("a connection on mobile data was not taken (open %d)", e.Open())
+	}
+}
+
+// appConn is shaped like tun2socks' tcpConn (a *gonet.TCPConn embedded, and the endpoint's ID).
+type appConn struct {
+	*gonet.TCPConn
+	id int
+}
+
+// An app's connection whose outgoing side failed is reset: resetApp finds the gVisor endpoint inside tun2socks'
+// connection type and asks for a reset on close (SO_LINGER 0). Anything else is closed normally.
+func TestResetAppFindsTheEndpoint(t *testing.T) {
+	s := stack.New(stack.Options{
+		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
+		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol},
+	})
+	defer s.Destroy()
+	var wq waiter.Queue
+	ep, err := s.NewEndpoint(tcp.ProtocolNumber, ipv4.ProtocolNumber, &wq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &appConn{TCPConn: gonet.NewTCPConn(&wq, ep), id: 1}
+	if got := endpointOf(c); got != ep {
+		t.Fatalf("endpoint not found inside the connection: %v", got)
+	}
+	if got := endpointOf(c.TCPConn); got != ep {
+		t.Fatalf("endpoint not found in a gonet connection: %v", got)
+	}
+	resetApp(c)
+	if l := ep.SocketOptions().GetLinger(); !l.Enabled || l.Timeout != 0 {
+		t.Fatalf("linger %+v, want enabled with no timeout (a reset)", l)
+	}
+	p, q := net.Pipe()
+	defer q.Close()
+	if endpointOf(p) != nil {
+		t.Fatal("a pipe has no endpoint")
+	}
+	resetApp(p) // closed normally
+	if _, err := p.Write([]byte("x")); err == nil {
+		t.Fatal("the pipe was not closed")
 	}
 }

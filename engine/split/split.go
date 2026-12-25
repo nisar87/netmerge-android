@@ -65,6 +65,11 @@ type line struct {
 	gone    float64 // seconds since it left (while in Splitter.gone)
 	back    bool    // came back after leaving: what it learned before counts (it is not learning again)
 	recv    int     // its connections that received data at the last tick
+	// failed, opened: connections that could not be opened on it although another network opened them (so the
+	// address was reachable), and connections it opened; both fade (half in failHalf seconds). A network where many
+	// fail gets few new connections for a while (see failing): each failure cost the app up to 5 s.
+	failed, opened float64
+	failNoted      bool // failing was told to Note
 }
 
 // Splitter hands out networks to new connections.
@@ -125,6 +130,12 @@ const (
 	retryMax   = 600.0
 	graceFor   = 15.0
 	goodFor    = 60.0
+	// failHalf: seconds in which half of the counted failures and openings are forgotten; failMin: failures that must
+	// be counted (and be more than the openings) before a network is judged failing; failMax: the most counted, so
+	// it gets its share back within about 80 s of the last failure
+	failHalf = 30.0
+	failMin  = 4.0
+	failMax  = 20.0
 )
 
 // Flow is one connection's receiving side on one network: the relay calls Got when data arrives, and the splitter
@@ -246,6 +257,11 @@ func (s *Splitter) Tick(seconds float64) {
 			delete(s.gone, name)
 		}
 	}
+	fade := math.Pow(0.5, seconds/failHalf)
+	for _, l := range s.lines {
+		l.failed *= fade
+		l.opened *= fade
+	}
 	for i, l := range s.lines {
 		rate := rates[i]
 		l.rate = rate
@@ -359,6 +375,16 @@ func (s *Splitter) noteModes() {
 	if s.Note == nil {
 		return
 	}
+	for _, l := range s.lines {
+		if f := l.failing(); f != l.failNoted {
+			l.failNoted = f
+			if f {
+				s.Note(fmt.Sprintf("%s: fewer new connections, many could not be opened on it (%.0f failed, %.0f opened lately)", l.Name, l.failed, l.opened))
+			} else {
+				s.Note(fmt.Sprintf("%s: connections open on it again", l.Name))
+			}
+		}
+	}
 	fastest, quickest := s.bests(false)
 	for _, l := range s.lines {
 		m := l.modeOf(fastest, quickest)
@@ -385,11 +411,12 @@ func (s *Splitter) Pick(v6 bool) (n Net, ok bool) {
 	var best *line
 	total := 0.0
 	fastest, quickest := s.bests(v6)
+	pen := s.penalize(v6)
 	for _, l := range s.lines {
 		if (v6 && !l.V6) || (!v6 && !l.V4) {
 			continue
 		}
-		w := l.weight(fastest, quickest)
+		w := l.share(fastest, quickest, pen)
 		l.cur += w
 		total += w
 		if best == nil || l.cur > best.cur {
@@ -405,6 +432,31 @@ func (s *Splitter) Pick(v6 bool) (n Net, ok bool) {
 		best.v6conns.Add(1)
 	}
 	return best.Net, true
+}
+
+// failing: many connections could not be opened on it lately, while another network opened them.
+func (l *line) failing() bool {
+	return l.failed >= failMin && l.failed > l.opened
+}
+
+// penalize: whether a failing network gets fewer connections now; only while another network for this kind of
+// address is not failing (with all of them failing, the shares stay as they are).
+func (s *Splitter) penalize(v6 bool) bool {
+	for _, l := range s.lines {
+		if ((v6 && l.V6) || (!v6 && l.V4)) && !l.failing() {
+			return true
+		}
+	}
+	return false
+}
+
+// share: weight, cut to a trickle of it while the network is failing (and pen says another one is not).
+func (l *line) share(fastest, quickest float64, pen bool) float64 {
+	w := l.weight(fastest, quickest)
+	if pen && l.failing() {
+		w /= trickle
+	}
+	return w
 }
 
 // measured: a network has carried enough to have shown its speed (before that it is never cut to a trickle).
@@ -483,11 +535,24 @@ func (s *Splitter) Answered(name string, d time.Duration) {
 		if l.Name == name {
 			t := d.Seconds()
 			l.answers++
+			l.opened++
 			if l.rtt == 0 {
 				l.rtt = t
 			} else {
 				l.rtt = 0.7*l.rtt + 0.3*t
 			}
+		}
+	}
+}
+
+// Failed records that a connection could not be opened on a network although another network then opened it (the
+// address was reachable; the fault was this network's).
+func (s *Splitter) Failed(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.lines {
+		if l.Name == name {
+			l.failed = math.Min(l.failed+1, failMax)
 		}
 	}
 }
@@ -498,6 +563,7 @@ func (s *Splitter) Ranked(v6 bool) []Net {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fastest, quickest := s.bests(v6)
+	pen := s.penalize(v6)
 	var ls []*line
 	for _, l := range s.lines {
 		if (v6 && l.V6) || (!v6 && l.V4) {
@@ -505,11 +571,16 @@ func (s *Splitter) Ranked(v6 bool) []Net {
 		}
 	}
 	sort.SliceStable(ls, func(i, j int) bool {
+		if pen {
+			if fi, fj := ls[i].failing(), ls[j].failing(); fi != fj {
+				return !fi
+			}
+		}
 		si, sj := ls[i].slowToAnswer(quickest), ls[j].slowToAnswer(quickest)
 		if si != sj {
 			return !si
 		}
-		return ls[i].weight(fastest, quickest) > ls[j].weight(fastest, quickest)
+		return ls[i].share(fastest, quickest, pen) > ls[j].share(fastest, quickest, pen)
 	})
 	out := make([]Net, len(ls))
 	for i, l := range ls {
@@ -544,14 +615,15 @@ func (s *Splitter) Stats() []Stat {
 			quickest = l.rtt
 		}
 	}
+	pen := s.penalize(false)
 	for _, l := range s.lines {
-		total += l.weight(fastest, quickest)
+		total += l.share(fastest, quickest, pen)
 	}
 	out := make([]Stat, 0, len(s.lines))
 	for _, l := range s.lines {
 		st := Stat{Name: l.Name, Rx: l.rx.Load(), Tx: l.tx.Load(), Active: l.active.Load(), Conns: l.conns.Load(), V6: l.v6conns.Load(), Cap: l.cap, RTT: l.rtt}
 		if total > 0 {
-			st.Share = l.weight(fastest, quickest) / total
+			st.Share = l.share(fastest, quickest, pen) / total
 		}
 		out = append(out, st)
 	}

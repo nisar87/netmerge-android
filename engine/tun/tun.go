@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"reflect"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -15,11 +16,14 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/xjasonlyu/tun2socks/v2/core"
 	"github.com/xjasonlyu/tun2socks/v2/core/adapter"
 	"github.com/xjasonlyu/tun2socks/v2/core/device/fdbased"
 	"github.com/xjasonlyu/tun2socks/v2/core/option"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 
 	"github.com/nisar87/netmerge-android/engine/dnsblock"
@@ -68,7 +72,11 @@ type Engine struct {
 
 	connMu sync.Mutex
 	conns  map[net.Conn]int64 // open outgoing connections and the network handle each is bound to
-	drops  atomic.Int64
+	// live: the handles of the networks in use now (under connMu; nil: not told yet, every handle is taken). A dial
+	// that began on a network just before it left ends after SetNets closed that network's connections: without this
+	// its connection was kept, bound to a network that is gone, and the app waited on it.
+	live  map[int64]bool
+	drops atomic.Int64
 	// hideV6: a network without IPv6 is in use (often Wi-Fi), so apps are told names have no IPv6 addresses. A
 	// connection to an IPv6 address can only go to a network with IPv6: with mobile data the only one, most of
 	// the traffic (big sites are on IPv6) went to mobile data next to faster Wi-Fi (seen on a Galaxy S26 Ultra:
@@ -99,6 +107,7 @@ func StartWith(fd int, mtu int, nets []split.Net, block *dnsblock.Blocker) (*Eng
 	e.Split.SetNets(nets)
 	e.setHideV6(nets)
 	e.netsSaid = describe(nets)
+	e.live = handles(nets)
 	dev, err := fdbased.Open(strconv.Itoa(fd), uint32(mtu), 0)
 	if err != nil {
 		events.Addf("engine: the VPN device could not be opened: %v", err)
@@ -162,11 +171,9 @@ func (e *Engine) SetNets(nets []split.Net) {
 	defer e.recoverPanic("networks")
 	e.Split.SetNets(nets)
 	e.setHideV6(nets)
-	live := map[int64]bool{}
-	for _, n := range nets {
-		live[n.Handle] = true
-	}
+	live := handles(nets)
 	e.connMu.Lock()
+	e.live = live
 	var dead []net.Conn
 	for c, h := range e.conns {
 		if !live[h] {
@@ -189,6 +196,14 @@ func (e *Engine) SetNets(nets []split.Net) {
 		return
 	}
 	events.Addf("engine: networks now %s; %d connections closed (their network left)", d, len(dead))
+}
+
+func handles(nets []split.Net) map[int64]bool {
+	live := map[int64]bool{}
+	for _, n := range nets {
+		live[n.Handle] = true
+	}
+	return live
 }
 
 // setHideV6 hides IPv6 addresses from apps while any network in use has IPv4 but no IPv6: then every connection is
@@ -289,10 +304,19 @@ func (e *Engine) Open() int {
 // Drops: connections closed because their network left.
 func (e *Engine) Drops() int64 { return e.drops.Load() }
 
-func (e *Engine) track(c net.Conn, handle int64) {
+// track adds an outgoing connection; false (and the connection closed) when its network left while it was being
+// opened (see Engine.live).
+func (e *Engine) track(c net.Conn, handle int64) bool {
 	e.connMu.Lock()
-	e.conns[c] = handle
+	ok := e.live == nil || e.live[handle]
+	if ok {
+		e.conns[c] = handle
+	}
 	e.connMu.Unlock()
+	if !ok {
+		_ = c.Close()
+	}
+	return ok
 }
 
 func (e *Engine) untrack(c net.Conn) {
@@ -359,21 +383,35 @@ func (e *Engine) dial(proto string, ip net.IP, port int) (net.Conn, split.Net, e
 		}
 	}
 	var lastErr error
+	var failedOn []string // networks where this connection failed for the network's sake (see Splitter.Failed)
 	for _, n := range order {
 		// 5 s: a working network answers far sooner; a network that is going away should not hold the app long,
 		// the next try goes to another network.
 		d := net.Dialer{Timeout: 5 * time.Second, Control: control(proto, n.Handle)}
 		t0 := time.Now()
 		c, err := d.Dial(proto, addr)
+		if err == nil && !e.track(c, n.Handle) {
+			events.Count(proto + "." + n.Name + ".left")
+			lastErr = errNetworkLeft
+			continue
+		}
 		if err == nil {
 			if proto == "tcp" {
 				e.Split.Answered(n.Name, time.Since(t0))
+				// counted only now that another network reached the address: when every network fails, the
+				// address (a server that is down) is at fault, not the networks
+				for _, f := range failedOn {
+					e.Split.Failed(f)
+				}
 			}
-			e.track(c, n.Handle)
 			return c, n, nil
 		}
+		if r := reason(err); r != "refused" { // refused: the server answered, the network works
+			failedOn = append(failedOn, n.Name)
+		}
 		// (a failed connection is not counted as a slow answer: right after a network comes back its first few fail,
-		// and counting them cut a working network to a trickle; the next try goes to another network anyway)
+		// and counting them cut a working network to a trickle for good; the next try goes to another network
+		// anyway. Splitter.Failed is different: it needs several failures, and they fade within a minute or so.)
 		events.Count(proto + "." + n.Name + "." + reason(err))
 		lastErr = err
 	}
@@ -391,6 +429,8 @@ func (e *Engine) dial(proto string, ip net.IP, port int) (net.Conn, split.Net, e
 
 var errNoNetwork = &net.AddrError{Err: "no network can reach this address"}
 
+var errNetworkLeft = errors.New("the network left while the connection was opened")
+
 // dialRanked opens a connection on the best network (Splitter.Ranked), or the next if that fails.
 func (e *Engine) dialRanked(proto string, ip net.IP, port int) (net.Conn, split.Net, error) {
 	addr := net.JoinHostPort(ip.String(), strconv.Itoa(port))
@@ -398,8 +438,12 @@ func (e *Engine) dialRanked(proto string, ip net.IP, port int) (net.Conn, split.
 	for _, n := range e.Split.Ranked(ip.To4() == nil) {
 		d := net.Dialer{Timeout: 5 * time.Second, Control: control(proto, n.Handle)}
 		c, err := d.Dial(proto, addr)
+		if err == nil && !e.track(c, n.Handle) {
+			events.Count("dns." + n.Name + ".left")
+			lastErr = errNetworkLeft
+			continue
+		}
 		if err == nil {
-			e.track(c, n.Handle)
 			return c, n, nil
 		}
 		events.Count("dns." + n.Name + "." + reason(err))
@@ -465,9 +509,58 @@ func (e *Engine) relayTCP(c adapter.TCPConn) {
 	defer e.Split.Done(flow)
 	done := make(chan struct{}, 2)
 	go func() { copyCount(out, c, tx, nil); closeWrite(out); done <- struct{}{} }()
-	go func() { copyCount(c, out, rx, flow); closeWrite(c); done <- struct{}{} }()
+	go func() {
+		if err := copyCount(c, out, rx, flow); err != nil {
+			// the outgoing connection failed (its network left and SetNets closed it, the server reset it, a
+			// timeout): the app gets a reset, not a normal end. With a normal end (FIN) a cut download could look
+			// complete, and the app's side stayed half open until the app itself closed it.
+			resetApp(c)
+		} else {
+			closeWrite(c)
+		}
+		done <- struct{}{}
+	}()
 	<-done
 	<-done
+}
+
+// resetApp closes an app's TCP connection with a reset (RST): SO_LINGER with a zero timeout on the engine's own
+// socket, then Close. The endpoint is not reachable through tun2socks' connection type, so it is found by
+// reflection; should that ever fail (a newer tun2socks), the connection is closed normally.
+func resetApp(c net.Conn) {
+	if ep := endpointOf(c); ep != nil {
+		ep.SocketOptions().SetLinger(tcpip.LingerOption{Enabled: true, Timeout: 0})
+	}
+	_ = c.Close()
+}
+
+// endpointOf finds the gVisor endpoint of an app's TCP connection: a *gonet.TCPConn, or a struct that embeds one
+// (tun2socks' tcpConn). nil when it cannot be found.
+func endpointOf(c net.Conn) (ep tcpip.Endpoint) {
+	defer func() {
+		if recover() != nil {
+			ep = nil
+		}
+	}()
+	g, ok := c.(*gonet.TCPConn)
+	if !ok {
+		v := reflect.ValueOf(c)
+		if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+			return nil
+		}
+		f := v.Elem().FieldByName("TCPConn")
+		if !f.IsValid() || !f.CanInterface() {
+			return nil
+		}
+		if g, ok = f.Interface().(*gonet.TCPConn); !ok || g == nil {
+			return nil
+		}
+	}
+	f := reflect.ValueOf(g).Elem().FieldByName("ep")
+	if !f.IsValid() || f.Type() != reflect.TypeOf((*tcpip.Endpoint)(nil)).Elem() {
+		return nil
+	}
+	return *(*tcpip.Endpoint)(unsafe.Pointer(f.UnsafeAddr()))
 }
 
 // hideV6Answer answers an IPv6 (AAAA) question with "no addresses" while a network without IPv6 is in use, and
@@ -514,7 +607,7 @@ func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 			e.untrack(out)
 		}
 	}()
-	buf := make([]byte, 64<<10)
+	buf := make([]byte, dnsBuf)
 	for {
 		_ = c.SetReadDeadline(time.Now().Add(idle))
 		k, err := c.Read(buf)
@@ -546,10 +639,10 @@ func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 			go func() {
 				defer close(done)
 				defer active.Add(-1)
-				b := make([]byte, 64<<10)
+				b := make([]byte, dnsBuf)
 				for {
 					_ = out.SetReadDeadline(time.Now().Add(idle))
-					k, err := out.Read(b)
+					k, err := readAnswer(out, b)
 					if err != nil {
 						break
 					}
@@ -577,6 +670,24 @@ func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 			})
 		}
 	}
+}
+
+// dnsBuf: the buffer for one DNS message (question or answer) over UDP. It was 64 KB, twice per DNS flow and once
+// more per retried question: with Android's resolver opening a new flow for almost every lookup, a busy page held
+// several MB in DNS buffers alone. Answers over UDP are as big as the asking app's EDNS size allows, and 1.1.1.1 and
+// 8.8.8.8 answer at most 1232 to 1400 bytes over UDP (bigger ones come with the TC bit, asking for TCP); 8 KB leaves
+// plenty of room. An answer that still fills the buffer is marked truncated (see readAnswer), never cut silently.
+const dnsBuf = 8 << 10
+
+// readAnswer reads one DNS answer into b. An answer that fills b may have been cut (a UDP read drops what does not
+// fit): it gets the TC (truncated) bit, as a DNS server sets it on an answer too big for UDP, and the app's resolver
+// asks again over TCP, which is relayed whole.
+func readAnswer(c net.Conn, b []byte) (int, error) {
+	k, err := c.Read(b)
+	if err == nil && k == len(b) && k > 2 {
+		b[2] |= 0x02
+	}
+	return k, err
 }
 
 // dnsWait: how long a DNS question waits for its answer before it is asked again elsewhere. Answers come in well
@@ -607,18 +718,17 @@ func (e *Engine) dnsFallback(c adapter.UDPConn, q []byte, first net.IP, firstNet
 	for _, n := range nets {
 		d := net.Dialer{Timeout: 2 * time.Second, Control: control("udp", n.Handle)}
 		out, err := d.Dial("udp", addr)
-		if err != nil {
+		if err != nil || !e.track(out, n.Handle) {
 			continue
 		}
-		e.track(out, n.Handle)
 		ok := func() bool {
 			defer func() { e.untrack(out); out.Close() }()
 			if _, err := out.Write(q); err != nil {
 				return false
 			}
 			_ = out.SetReadDeadline(time.Now().Add(3 * time.Second))
-			b := make([]byte, 64<<10)
-			k, err := out.Read(b)
+			b := make([]byte, dnsBuf)
+			k, err := readAnswer(out, b)
 			if err != nil {
 				return false
 			}
@@ -661,19 +771,24 @@ func (e *Engine) relayUDP(c adapter.UDPConn) {
 	<-done
 }
 
-func copyCount(dst io.Writer, src io.Reader, n *atomic.Int64, flow *split.Flow) {
+// copyCount copies src to dst until either ends. It returns src's error when src failed (not a normal end, and not
+// dst failing: that is the other direction's to tell).
+func copyCount(dst io.Writer, src io.Reader, n *atomic.Int64, flow *split.Flow) error {
 	buf := make([]byte, 32<<10)
 	for {
 		k, err := src.Read(buf)
 		if k > 0 {
 			if _, werr := dst.Write(buf[:k]); werr != nil {
-				return
+				return nil
 			}
 			n.Add(int64(k))
 			flow.Got()
 		}
+		if err == io.EOF {
+			return nil
+		}
 		if err != nil {
-			return
+			return err
 		}
 	}
 }

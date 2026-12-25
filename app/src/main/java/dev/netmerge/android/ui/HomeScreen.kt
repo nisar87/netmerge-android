@@ -24,8 +24,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -66,10 +67,10 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
         if (narrow) {
             header(Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
-            MergeSwitch(on, starting, onToggle)
+            MergeSwitch(on, starting, live.paused, onToggle)
         } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             header(Modifier.weight(1f))
-            MergeSwitch(on, starting, onToggle)
+            MergeSwitch(on, starting, live.paused, onToggle)
         }
         // a speed test running: it measures each network outside merging (that is how it can test Wi-Fi and mobile
         // data alone), so the dial below does not count it; this card shows it here (the owner, on a Galaxy S25 Ultra:
@@ -133,7 +134,19 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
                     mbps = if (live.running) live.totalDown else null, max = max,
                     segments = if (live.running) listOf(Segment(live.nets[0].part.toFloat(), wifiColor), Segment(live.nets[1].part.toFloat(), mobileColor)) else emptyList(),
                     needle = scheme.onSurface, modifier = Modifier.fillMaxWidth(0.92f),
+                    description = if (live.running) "Combined download ${speedText(live.totalDown)} Mbps. " +
+                        "Wi-Fi ${(live.nets[0].part * 100).toInt()}%, mobile data ${(live.nets[1].part * 100).toInt()}% of the traffic."
+                        else "Combined download: not merging",
                 )
+                // what the inner ring's colours mean
+                if (live.running) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clearAndSetSemantics { }) {
+                    for ((name, c) in listOf("Wi-Fi" to wifiColor, "Mobile data" to mobileColor)) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(c))
+                        Spacer(Modifier.width(6.dp))
+                        Text(name, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        Spacer(Modifier.width(14.dp))
+                    }
+                }
                 Text(
                     when {
                         starting -> "Starting"
@@ -192,16 +205,27 @@ fun durationText(s: Long): String = when {
 
 /** The merging switch, as on the desktop app: a pill with the state and a switch. */
 @Composable
-private fun MergeSwitch(on: Boolean, busy: Boolean, onToggle: () -> Unit) {
+private fun MergeSwitch(on: Boolean, busy: Boolean, paused: Boolean, onToggle: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (on) Brand.Teal.copy(alpha = 0.16f) else scheme.surfaceContainerHigh, tween(300), label = "pill")
+    val bg by animateColorAsState(if (on && !paused) Brand.Teal.copy(alpha = 0.16f) else scheme.surfaceContainerHigh, tween(300), label = "pill")
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onToggle).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
-            .semantics { contentDescription = if (on) "Stop merging" else "Start merging" },
+            // one item for TalkBack: what it is now and what a tap does
+            .clearAndSetSemantics {
+                contentDescription = when {
+                    busy -> "Merging is starting"
+                    paused -> "Merging is paused to save battery"
+                    on -> "Merging is on"
+                    else -> "Merging is off"
+                }
+                // TalkBack: "double-tap to stop merging"
+                onClick(label = if (on) "stop merging" else "start merging") { onToggle(); true }
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(if (busy) "Starting" else if (on) "Merging on" else "Merging off", style = MaterialTheme.typography.labelLarge,
-            color = if (on) scheme.secondary else scheme.onSurfaceVariant)
+        // paused (battery): the service still runs, so the switch stays on (a tap stops it), but nothing is merged
+        Text(if (busy) "Starting" else if (paused) "Paused" else if (on) "Merging on" else "Merging off", style = MaterialTheme.typography.labelLarge,
+            color = if (on && !paused) scheme.secondary else scheme.onSurfaceVariant)
         Spacer(Modifier.width(8.dp))
         Switch(checked = on, onCheckedChange = { onToggle() },
             colors = SwitchDefaults.colors(checkedTrackColor = scheme.secondary, checkedThumbColor = scheme.onSecondary))
@@ -273,11 +297,13 @@ private fun NetworkCard(n: NetLive, running: Boolean, onButAsleep: Boolean, hist
                 }
                 Spacer(Modifier.width(10.dp))
                 Text(if (n.name == "wifi") "Wi-Fi" else "Mobile data", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                // grey states in onSurfaceVariant: outline is a border colour, and as text it was hard to read
+                // (light #C3CAD4 or dark #3A414D on the card, well under 3:1)
                 val (label, dot) = when {
-                    !n.connected && onButAsleep -> "Asleep" to scheme.outline
+                    !n.connected && onButAsleep -> "Asleep" to scheme.onSurfaceVariant
                     !n.connected -> "Not connected" to scheme.error
                     !running -> "Online" to color
-                    !n.inMerge -> "Online · not in use" to scheme.outline
+                    !n.inMerge -> "Online · not in use" to scheme.onSurfaceVariant
                     n.mbps < 0.1 -> "Online · idle" to color
                     else -> "Merging" to color
                 }
