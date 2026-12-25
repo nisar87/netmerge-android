@@ -475,6 +475,13 @@
     <string name="widget_share_none">Wi-Fi and mobile: not merging</string>
     <string name="widget_today">Mobile data today: %1$s</string>
     <string name="widget_month">This month: %1$s of %2$d GB</string>
+    <string name="widget_description_tiny">One square: the on/off button and the speed now</string>
+    <string name="widget_description_large">Merging, the speed now, each network\'s share and the mobile data used</string>
+    <string name="widget_name_tiny">NetMerge (small)</string>
+    <string name="widget_name_large">NetMerge (large)</string>
+    <string name="widget_preview_speed_short">84 Mbps</string>
+    <string name="widget_preview_today">Mobile data today: 310 MB</string>
+    <string name="widget_preview_month">This month: 4.2 GB of 20 GB</string>
     <string name="widget_toggle_start">Start merging</string>
     <string name="widget_toggle_stop">Stop merging</string>
     <!-- Asked once, after the welcome or at the first open after an update -->
