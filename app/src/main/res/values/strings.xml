@@ -295,11 +295,18 @@
     <string name="settings_section_mobile">Mobile data</string>
     <string name="settings_section_battery">Battery</string>
     <!-- starting NetMerge (with the phone) -->
-    <string name="settings_section_start">Start</string>
-    <string name="settings_section_apps">Apps</string>
-    <string name="settings_section_check">Check</string>
-    <string name="settings_section_diagnostics">Diagnostics</string>
     <string name="settings_section_about">About</string>
+    <string name="settings_section_merging">Merging</string>
+    <string name="settings_section_help">Help</string>
+    <string name="settings_limits">Data limits</string>
+    <!-- e.g. "Daily: 1 GB · Monthly: 20 GB · today 120 MB" -->
+    <string name="settings_limits_summary">Daily: %1$s · Monthly: %2$s · today %3$s</string>
+    <string name="settings_limits_note">At a limit, merging lets mobile data go and uses Wi-Fi only until the day (or billing month) starts again. Only mobile data used by merging counts.</string>
+    <string name="settings_battery_summary_never">Never pauses for the battery</string>
+    <string name="settings_battery_summary">Pauses at %1$d%%, starts again at %2$d%%</string>
+    <string name="settings_widget">Home-screen widget</string>
+    <string name="settings_widget_detail">Add it to your home screen: merging on or off with one tap, and the speed now</string>
+    <string name="settings_how_it_works_short">Tap to read</string>
 
     <string name="settings_on_demand">Only when it helps</string>
     <string name="settings_on_demand_detail">Mobile data is let go after a quiet minute and comes back for big downloads. Saves battery; a download already running gains less.</string>
@@ -470,8 +477,15 @@
     <string name="widget_month">This month: %1$s of %2$d GB</string>
     <string name="widget_toggle_start">Start merging</string>
     <string name="widget_toggle_stop">Stop merging</string>
+    <!-- Asked once, after the welcome or at the first open after an update -->
+    <string name="widget_offer_title">Add the NetMerge widget?</string>
+    <string name="widget_offer_text">See merging and its speed on your home screen and turn it on or off with one tap. You can make it as small as one app icon.</string>
+    <string name="widget_offer_add">Add widget</string>
+    <string name="widget_offer_later">Not now</string>
+    <!-- 1x1 widget: one short word under the button -->
+    <string name="widget_tiny_paused">Paused</string>
+    <string name="widget_tiny_starting">Starting</string>
     <!-- the widget picker's preview (sample numbers) -->
     <string name="widget_preview_speed">84.2 Mbps</string>
     <string name="widget_preview_share" formatted="false">Wi-Fi 62% · Mobile 38%</string>
-    <string name="widget_preview_today">Mobile data today: 310 MB</string>
 </resources>

@@ -60,6 +60,7 @@ class MergeWidget : AppWidgetProvider() {
         }
     }
 
+    enum class Size { TINY, SMALL, LARGE }
     enum class State { ON, OFF, PAUSED, STARTING }
 
     companion object {
@@ -127,20 +128,68 @@ class MergeWidget : AppWidgetProvider() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
 
-        /** Both sizes on Android 12+ (the launcher picks by size); before, the one that fits the widget's size now. */
+        /** The launcher can add a widget when the app asks (most do; some older ones do not). */
+        fun canPin(c: Context): Boolean = runCatching { AppWidgetManager.getInstance(c).isRequestPinAppWidgetSupported }.getOrDefault(false)
+
+        /** A NetMerge widget is on a home screen now. */
+        fun placed(c: Context): Boolean = runCatching {
+            AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, MergeWidget::class.java)).isNotEmpty()
+        }.getOrDefault(false)
+
+        /** Asks the launcher to add the widget (it shows its own confirmation, and places it at 2x1). */
+        fun pin(c: Context) {
+            c.logged("ask the launcher to add the widget") {
+                AppWidgetManager.getInstance(c).requestPinAppWidget(ComponentName(c, MergeWidget::class.java), null, null)
+            }
+        }
+
+        /** All sizes on Android 12+ (the launcher picks by size); before, the one that fits the widget's size now. */
         fun views(c: Context, options: Bundle?): RemoteViews {
             if (Build.VERSION.SDK_INT >= 31) return RemoteViews(mapOf(
-                SizeF(100f, 40f) to build(c, large = false),
-                SizeF(170f, 100f) to build(c, large = true),
+                SizeF(40f, 40f) to build(c, Size.TINY),
+                SizeF(110f, 40f) to build(c, Size.SMALL),
+                SizeF(170f, 100f) to build(c, Size.LARGE),
             ))
             val h = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
             val w = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) ?: 0
-            return build(c, large = h >= 100 && w >= 170)
+            return build(c, when {
+                h >= 100 && w >= 170 -> Size.LARGE
+                w >= 110 -> Size.SMALL
+                else -> Size.TINY
+            })
+        }
+
+        fun build(c: Context, large: Boolean): RemoteViews = build(c, if (large) Size.LARGE else Size.SMALL)
+
+        /** The 1x1 widget: the button and one short word or number under it. */
+        private fun buildTiny(c: Context, s: State): RemoteViews {
+            val v = RemoteViews(c.packageName, R.layout.widget_tiny)
+            v.setOnClickPendingIntent(android.R.id.background, openApp(c))
+            v.setOnClickPendingIntent(R.id.widget_toggle, toggleIntent(c))
+            v.setImageViewResource(R.id.widget_toggle, toggleImage(s))
+            v.setContentDescription(R.id.widget_toggle, c.getString(
+                if (s == State.OFF) R.string.widget_toggle_start else R.string.widget_toggle_stop))
+            v.setTextViewText(R.id.widget_speed, when (s) {
+                State.ON -> if (mbps >= 0.1) c.getString(R.string.widget_speed, "%.0f".format(mbps)) else c.getString(R.string.widget_idle)
+                State.OFF -> c.getString(R.string.widget_status_off)
+                State.PAUSED -> c.getString(R.string.widget_tiny_paused)
+                State.STARTING -> c.getString(R.string.widget_tiny_starting)
+            })
+            return v
+        }
+
+        private fun toggleImage(s: State) = when (s) {
+            State.ON -> R.drawable.widget_toggle_on
+            State.STARTING -> R.drawable.widget_toggle_starting
+            State.PAUSED -> R.drawable.widget_toggle_paused
+            State.OFF -> R.drawable.widget_toggle_off
         }
 
         /** One layout filled in for the state now. Public for the widget test. */
-        fun build(c: Context, large: Boolean): RemoteViews {
+        fun build(c: Context, size: Size): RemoteViews {
             val s = state()
+            if (size == Size.TINY) return buildTiny(c, s)
+            val large = size == Size.LARGE
             val v = RemoteViews(c.packageName, if (large) R.layout.widget_large else R.layout.widget_small)
             v.setOnClickPendingIntent(android.R.id.background, openApp(c))
             v.setOnClickPendingIntent(R.id.widget_toggle, toggleIntent(c))
@@ -150,12 +199,7 @@ class MergeWidget : AppWidgetProvider() {
                 State.PAUSED -> R.string.widget_status_paused
                 State.STARTING -> R.string.widget_status_starting
             }))
-            v.setImageViewResource(R.id.widget_toggle, when (s) {
-                State.ON -> R.drawable.widget_toggle_on
-                State.STARTING -> R.drawable.widget_toggle_starting
-                State.PAUSED -> R.drawable.widget_toggle_paused
-                State.OFF -> R.drawable.widget_toggle_off
-            })
+            v.setImageViewResource(R.id.widget_toggle, toggleImage(s))
             v.setContentDescription(R.id.widget_toggle, c.getString(
                 if (s == State.OFF) R.string.widget_toggle_start else R.string.widget_toggle_stop))
             v.setTextViewText(R.id.widget_speed, when (s) {
@@ -164,6 +208,13 @@ class MergeWidget : AppWidgetProvider() {
                 State.PAUSED -> c.getString(R.string.widget_paused_until, MergeVpnService.resumeLevel(c))
                 State.STARTING -> c.getString(R.string.widget_please_wait)
             })
+            // each network's share: on the 2x1 widget only while merging (otherwise the line above says enough)
+            if (!large) {
+                if (s == State.ON && wifiPct >= 0) {
+                    v.setTextViewText(R.id.widget_share, c.getString(R.string.widget_share, wifiPct, mobilePct))
+                    v.setViewVisibility(R.id.widget_share, android.view.View.VISIBLE)
+                } else v.setViewVisibility(R.id.widget_share, android.view.View.GONE)
+            }
             if (large) {
                 v.setTextViewText(R.id.widget_share,
                     if (s == State.ON && wifiPct >= 0) c.getString(R.string.widget_share, wifiPct, mobilePct)

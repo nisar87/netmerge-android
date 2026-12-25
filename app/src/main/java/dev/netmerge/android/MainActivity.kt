@@ -204,6 +204,26 @@ private fun App(pending: SnapshotStateList<Intent>, tabRequest: MutableState<Str
         return
     }
     if (!welcomed) { prefs.edit().putBoolean("welcomed", true).apply(); welcomed = true }
+    // offer the home-screen widget once: right after the welcome, or at the first open after the update that brought
+    // it (not in tests: they open the app with extras); only where the launcher can add one from here
+    var offerWidget by remember {
+        mutableStateOf(!prefs.getBoolean("widgetOffered", false) && pending.isEmpty() && tabRequest.value == null &&
+            MergeWidget.canPin(ctx) && !MergeWidget.placed(ctx))
+    }
+    if (offerWidget) {
+        fun done(add: Boolean) {
+            prefs.edit().putBoolean("widgetOffered", true).apply(); offerWidget = false
+            EventLog.add(ctx, "ui: widget offered, ${if (add) "add" else "not now"}")
+            if (add) MergeWidget.pin(ctx)
+        }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { done(false) },
+            title = { Text(androidx.compose.ui.res.stringResource(R.string.widget_offer_title)) },
+            text = { Text(androidx.compose.ui.res.stringResource(R.string.widget_offer_text)) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { done(true) }) { Text(androidx.compose.ui.res.stringResource(R.string.widget_offer_add)) } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { done(false) }) { Text(androidx.compose.ui.res.stringResource(R.string.widget_offer_later)) } },
+        )
+    }
     BackHandler(enabled = appsOpen) { appsOpen = false }
     Scaffold(
         bottomBar = {

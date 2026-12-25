@@ -59,22 +59,12 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
     }
     LaunchedEffect(Unit) { excluded = Excluded.get(ctx).size }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
-        Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(16.dp))
+    // two settings have a page of their own (chips to choose from); the main list stays short
+    var page by remember { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler(enabled = page != null) { page = null }
 
-        Section(stringResource(R.string.settings_section_mobile))
+    if (page == "limits") { SubPage(stringResource(R.string.settings_limits), onBack = { page = null }) {
         Group {
-            SwitchRow(Icons.Rounded.BatterySaver, stringResource(R.string.settings_on_demand),
-                stringResource(R.string.settings_on_demand_detail),
-                onDemand) { onDemand = it; Settings.setOnDemand(ctx, it) }
-            HorizontalDivider(color = scheme.outlineVariant)
-            var roaming by remember { mutableStateOf(Settings.roaming(ctx)) }
-            SwitchRow(Icons.Rounded.TravelExplore, stringResource(R.string.settings_roaming),
-                if (dev.netmerge.android.MergeVpnService.roamingNow) stringResource(R.string.settings_roaming_detail_now)
-                else stringResource(R.string.settings_roaming_detail),
-                roaming) { roaming = it; Settings.setRoaming(ctx, it) }
-            HorizontalDivider(color = scheme.outlineVariant)
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.DataUsage, null, tint = scheme.primary)
@@ -89,7 +79,7 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (l in Settings.limits) {
                         FilterChip(selected = limit == l, onClick = { limit = l; Settings.setLimitMB(ctx, l) },
-                            label = { Text(if (l == 0) stringResource(R.string.settings_limit_none) else if (l < 1000) stringResource(R.string.unit_mb, l.toString()) else stringResource(R.string.unit_gb, (l / 1000).toString())) })
+                            label = { Text(limitText(l)) })
                     }
                 }
             }
@@ -125,8 +115,11 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                 }
             }
         }
+        Text(stringResource(R.string.settings_limits_note), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp, top = 10.dp))
+    }; return }
 
-        Section(stringResource(R.string.settings_section_battery))
+    if (page == "battery") { SubPage(stringResource(R.string.settings_section_battery), onBack = { page = null }) {
         Group {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -174,23 +167,58 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                 }
             }
         }
+    }; return }
 
-        Section(stringResource(R.string.settings_section_start))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(8.dp))
+
+        // 1. what merging may use of mobile data
+        Section(stringResource(R.string.settings_section_mobile))
         Group {
-            NavRow(Icons.Rounded.PowerSettingsNew, stringResource(R.string.settings_always_on),
-                stringResource(R.string.settings_always_on_detail)) {
-                ctx.logged("open Android's VPN settings") { ctx.startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            }
+            SwitchRow(Icons.Rounded.BatterySaver, stringResource(R.string.settings_on_demand),
+                stringResource(R.string.settings_on_demand_detail),
+                onDemand) { onDemand = it; Settings.setOnDemand(ctx, it) }
+            HorizontalDivider(color = scheme.outlineVariant)
+            var roaming by remember { mutableStateOf(Settings.roaming(ctx)) }
+            SwitchRow(Icons.Rounded.TravelExplore, stringResource(R.string.settings_roaming),
+                if (dev.netmerge.android.MergeVpnService.roamingNow) stringResource(R.string.settings_roaming_detail_now)
+                else stringResource(R.string.settings_roaming_detail),
+                roaming) { roaming = it; Settings.setRoaming(ctx, it) }
+            HorizontalDivider(color = scheme.outlineVariant)
+            NavRow(Icons.Rounded.DataUsage, stringResource(R.string.settings_limits),
+                stringResource(R.string.settings_limits_summary,
+                    limitText(limit),
+                    if (monthly == 0) stringResource(R.string.settings_limit_none) else stringResource(R.string.unit_gb, monthly.toString()),
+                    mbText(ctx, live.mobileToday))) { page = "limits" }
         }
 
-        Section(stringResource(R.string.settings_section_apps))
+        // 2. how merging runs
+        Section(stringResource(R.string.settings_section_merging))
         Group {
             NavRow(Icons.Rounded.Apps, stringResource(R.string.apps_title),
                 if (excluded == 0) stringResource(R.string.settings_apps_none) else pluralText(R.plurals.settings_apps_count, excluded, excluded),
                 openApps)
+            HorizontalDivider(color = scheme.outlineVariant)
+            NavRow(Icons.Rounded.BatteryAlert, stringResource(R.string.settings_section_battery),
+                if (batteryStop == 0) stringResource(R.string.settings_battery_summary_never)
+                else stringResource(R.string.settings_battery_summary, batteryStop, batteryResume)) { page = "battery" }
+            HorizontalDivider(color = scheme.outlineVariant)
+            NavRow(Icons.Rounded.PowerSettingsNew, stringResource(R.string.settings_always_on),
+                stringResource(R.string.settings_always_on_detail)) {
+                ctx.logged("open Android's VPN settings") { ctx.startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+            if (dev.netmerge.android.MergeWidget.canPin(ctx)) {
+                HorizontalDivider(color = scheme.outlineVariant)
+                NavRow(Icons.Rounded.Widgets, stringResource(R.string.settings_widget), stringResource(R.string.settings_widget_detail)) {
+                    dev.netmerge.android.EventLog.add(ctx, "ui: add the widget from Settings")
+                    dev.netmerge.android.MergeWidget.pin(ctx)
+                }
+            }
         }
 
-        Section(stringResource(R.string.settings_section_check))
+        // 3. when something does not work
+        Section(stringResource(R.string.settings_section_help))
         Group {
             val checking = stringResource(R.string.settings_checking)
             NavRow(Icons.Rounded.NetworkCheck, stringResource(R.string.settings_check),
@@ -202,10 +230,7 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                     }
                 }
             }
-        }
-
-        Section(stringResource(R.string.settings_section_diagnostics))
-        Group {
+            HorizontalDivider(color = scheme.outlineVariant)
             var diag by remember { mutableStateOf(dev.netmerge.android.Diagnostics.enabled(ctx)) }
             val sent = dev.netmerge.android.Diagnostics.lastSent(ctx)
             SwitchRow(Icons.Rounded.BugReport, stringResource(R.string.settings_diagnostics),
@@ -214,26 +239,19 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                 diag) { diag = it; dev.netmerge.android.Diagnostics.setEnabled(ctx, it) }
         }
 
+        // 4. about
         Section(stringResource(R.string.settings_section_about))
         Group {
-            Column(Modifier.padding(16.dp)) {
-                Text(stringResource(R.string.settings_how_it_works), style = MaterialTheme.typography.titleSmall)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    stringResource(R.string.settings_how_it_works_detail),
-                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(10.dp))
-                val v = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
-                Text(stringResource(R.string.settings_version, v), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-            }
-            HorizontalDivider(color = scheme.outlineVariant)
             val newer = dev.netmerge.android.UpdateState.newer.value
             NavRow(Icons.Rounded.SystemUpdate, if (newer != null) stringResource(R.string.settings_update_download, newer.name) else stringResource(R.string.settings_update_check),
                 dev.netmerge.android.UpdateState.status.value ?: stringResource(R.string.settings_update_detail)) {
                 if (newer != null) dev.netmerge.android.Updates.download(ctx, newer)
                 else scope.launch(kotlinx.coroutines.Dispatchers.IO) { dev.netmerge.android.UpdateState.run(ctx) }
             }
+            HorizontalDivider(color = scheme.outlineVariant)
+            var howOpen by remember { mutableStateOf(false) }
+            NavRow(Icons.Rounded.Info, stringResource(R.string.settings_how_it_works),
+                if (howOpen) stringResource(R.string.settings_how_it_works_detail) else stringResource(R.string.settings_how_it_works_short)) { howOpen = !howOpen }
             HorizontalDivider(color = scheme.outlineVariant)
             NavRow(Icons.Rounded.Public, stringResource(R.string.settings_web), stringResource(R.string.settings_web_detail)) {
                 openWeb(ctx, "https://nisarworks.com/products/netmerge-android/")
@@ -243,7 +261,27 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                 openWeb(ctx, "https://nisarworks.com/")
             }
         }
+        val v = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
+        Text(stringResource(R.string.settings_version, v), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun limitText(l: Int): String =
+    if (l == 0) stringResource(R.string.settings_limit_none)
+    else if (l < 1000) stringResource(R.string.unit_mb, l.toString()) else stringResource(R.string.unit_gb, (l / 1000).toString())
+
+/** A settings page of its own, with a back arrow (the phone's back gesture works too). */
+@Composable
+private fun SubPage(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.apps_back)) }
+            Text(title, style = MaterialTheme.typography.titleLarge)
+        }
+        Column(Modifier.padding(horizontal = 20.dp), content = content)
     }
 }
 
