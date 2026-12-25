@@ -1,0 +1,110 @@
+#!/bin/sh
+# Checks for the fixes of v0.2.0-beta.26/27 that the emulator can show:
+#  1. NetMerge's log holds no IPv4/IPv6 or MAC addresses (the diagnostics promise), in what the earlier tests wrote.
+#  2. Stats lines: a line only when traffic changed, otherwise once a minute.
+#  3. A home network address (the Wi-Fi router) goes to Wi-Fi only, never to mobile data.
+#  4. Pages (and their DNS) still open afterwards.
+#  5. Merging not started because the VPN permission was refused: Home says why.
+P=dev.netmerge.probe.test/androidx.test.runner.AndroidJUnitRunner
+ev() { adb shell run-as dev.netmerge.android cat files/events.log 2>/dev/null; }
+ev1() { adb shell run-as dev.netmerge.android cat files/events.1.log 2>/dev/null; }
+
+# 1. addresses in the log so far (everything since the last test that cleared it). The VPN's own addresses and the
+# public DNS servers it uses are not the user's; anything else is.
+{ ev1; ev; } > review-log.txt
+echo "review: privacy check over $(wc -l < review-log.txt) log lines"
+grep -o -E '(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|$)' review-log.txt | grep -o -E '([0-9]{1,3}\.){3}[0-9]{1,3}' \
+  | grep -v -x -E '10\.111\.0\.(2|53)|1\.1\.1\.1|8\.8\.8\.8|0\.0\.0\.0' | sort | uniq -c > review-v4.txt
+grep -o -i -E '([0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}|[0-9a-f]{1,4}::([0-9a-f]{1,4}(:[0-9a-f]{1,4})*)?|::[0-9a-f]{1,4}' review-log.txt \
+  | grep -v -i -x -E 'fd6e:6d65:7267::(2|53)?|2606:4700:4700::1111|2001:4860:4860::8888' | sort | uniq -c > review-v6.txt
+if [ -s review-v4.txt ] || [ -s review-v6.txt ]; then
+  echo "addresses in NetMerge's log (the diagnostics promise says none):"; cat review-v4.txt review-v6.txt | head -20
+  for a in $(cat review-v4.txt review-v6.txt | awk '{print $2}' | head -5); do grep -F -m2 "$a" review-log.txt | cut -c1-220; done
+  exit 1
+fi
+echo "review: no addresses in the log: OK"
+
+adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false; sleep 3
+adb shell run-as dev.netmerge.android rm -f files/events.log
+adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true --ez ondemand false --ei limitmb 0
+for i in $(seq 1 60); do ev | grep -q started && break; sleep 1; done
+ev | grep -q started || { echo "merging did not start within 60 s"; ev | grep -v stats | tail -8 | cut -c1-200; exit 1; }
+for i in $(seq 1 30); do ev | grep -E "started|networks" | tail -1 | grep -q '"wifi"' && break; sleep 2; done
+t0=$(ev | grep -m1 started | cut -d' ' -f1)
+
+# 3. the Wi-Fi router's address (private) on a port nothing listens on, from the shell (its traffic goes through the
+# VPN): every try is refused or times out on Wi-Fi; none may be sent to mobile data.
+gw=$(adb shell ip route show table all 2>/dev/null | tr -d '\r' | grep -E "^default via [0-9.]+ dev wlan" | head -1 | awk '{print $3}')
+lan=""
+if [ -z "$gw" ]; then
+  echo "::warning::review: no Wi-Fi gateway found (ip route), home network check skipped"
+elif ! adb shell "toybox nc -h" > /dev/null 2>&1 && ! adb shell "which nc" > /dev/null 2>&1; then
+  echo "::warning::review: no nc on this emulator, home network check skipped"
+else
+  echo "review: Wi-Fi gateway found; 8 connections to it on port 9"
+  adb shell "for i in 1 2 3 4 5 6 7 8; do toybox nc -w 2 $gw 9 < /dev/null > /dev/null 2>&1 || nc -w 2 $gw 9 < /dev/null > /dev/null 2>&1; done" || true
+  lan=1
+fi
+
+# 2. 75 s of merging with no test traffic
+sleep 75
+ev > review-events.txt
+grep -E '^[0-9]+ stats ' review-events.txt | awk -v t0="$t0" '$1 >= t0' > review-stats.txt
+n=$(wc -l < review-stats.txt)
+span=$(( ( $(tail -1 review-stats.txt | cut -d' ' -f1) - $(head -1 review-stats.txt | cut -d' ' -f1) ) / 1000 ))
+echo "review: $n stats lines in ${span} s of merging (every 2 s would be about $((span / 2)))"
+[ "$n" -ge 2 ] || { echo "fewer than 2 stats lines while merging"; exit 1; }
+# the rule, line by line: within a minute of the last line a new one says something changed (the app leaves out the
+# fields that change by themselves: heapKB, goroutines, share, cap, rtt); and a line comes at least once a minute
+sed -E 's/"(heapKB|goroutines|share|cap|rtt)":[-0-9.eE]+//g' review-stats.txt | awk '
+  { t = $1; $1 = ""; $2 = ""; if (NR > 1) { d = t - pt; if (d < 58000 && $0 == p) same++; if (d > max) max = d } p = $0; pt = t }
+  END { printf "same=%d maxgap=%d\n", same, max; exit !(same == 0 && max <= 66000) }' > review-rule.txt
+r=$?; cat review-rule.txt
+[ "$r" -eq 0 ] || { echo "stats lines: an unchanged line within a minute, or more than a minute without one"; head -c 1500 review-stats.txt; exit 1; }
+echo "review: stats lines only when traffic changed, else once a minute: OK"
+
+if [ -n "$lan" ]; then
+  # the engine counts failed connections per network and reason, written once a minute
+  failed=$(awk -v t0="$t0" '$1 >= t0' review-events.txt | grep "connections that failed" | tr ' ,' '\n\n')
+  w=$(echo "$failed" | grep -E '^tcp\.wifi\.' | awk -F= '{s += $2} END {print s + 0}')
+  m=$(echo "$failed" | grep -E '^tcp\.mobile\.' | awk -F= '{s += $2} END {print s + 0}')
+  echo "review: home network address: failed on Wi-Fi $w, on mobile data $m"
+  if [ "$w" -eq 0 ] && [ "$m" -eq 0 ]; then
+    echo "::warning::review: the connections to the router were not seen by the engine (accepted, or not through the VPN)"
+  elif [ "$m" -ge 3 ]; then
+    echo "a home network address was sent to mobile data:"; awk -v t0="$t0" '$1 >= t0' review-events.txt | grep "connections that failed" | cut -c1-300
+    exit 1
+  elif [ "$m" -gt 0 ]; then
+    echo "::warning::review: $m failed connections on mobile data in the same minute (other traffic, or the router's address)"
+  else
+    echo "review: home network address on Wi-Fi only: OK"
+  fi
+fi
+
+# 4. pages (and their names) still open
+adb shell am instrument -w -r -e class dev.netmerge.probe.ProbeTest#pagesOpen $P > review-pages.txt
+grep -q "^OK (" review-pages.txt || { echo "pages failed"; tail -5 review-pages.txt; exit 1; }
+echo "review: pages open: OK"
+
+# 5. the VPN permission refused: Home says why (it used to show nothing, the switch just went back off)
+adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false; sleep 3
+adb shell appops set dev.netmerge.android ACTIVATE_VPN deny
+adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true; sleep 4
+if adb shell dumpsys activity activities | grep -q -i "vpndialogs"; then
+  adb shell input keyevent 4; sleep 3
+  adb shell uiautomator dump /sdcard/review-ui.xml > /dev/null 2>&1; adb shell cat /sdcard/review-ui.xml > review-ui.xml 2>/dev/null
+  adb shell appops set dev.netmerge.android ACTIVATE_VPN allow
+  ev | grep -q "ui: VPN permission refused" || { echo "the refused permission was not logged"; ev | grep "ui:" | tail -5; exit 1; }
+  grep -q "needs the VPN permission" review-ui.xml || { echo "Home does not say that the VPN permission was refused"; grep -o 'text="[^"]*"' review-ui.xml | head -30; exit 1; }
+  echo "review: Home says the VPN permission was refused: OK"
+  # a new start clears it
+  adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true; sleep 8
+  adb shell uiautomator dump /sdcard/review-ui.xml > /dev/null 2>&1; adb shell cat /sdcard/review-ui.xml > review-ui.xml 2>/dev/null
+  grep -q "needs the VPN permission" review-ui.xml && { echo "the notice stayed after merging started"; exit 1; }
+  echo "review: the notice goes with the next start: OK"
+else
+  adb shell appops set dev.netmerge.android ACTIVATE_VPN allow
+  echo "::warning::review: Android did not show the VPN permission dialog; refused-permission check skipped"
+fi
+adb shell appops set dev.netmerge.android ACTIVATE_VPN allow
+echo "review: OK"

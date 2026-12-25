@@ -38,8 +38,10 @@ jobs:
           go get golang.org/x/mobile/bind@latest
           go mod tidy
           go get golang.org/x/mobile/bind@latest
-          go vet ./split ./tun
-          go test ./split ./tun
+          go vet ./split ./tun ./dnsblock
+          # the DNS fallback test answers as a DNS server on 127.0.0.2:53 (skipped where port 53 cannot be opened)
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=53 || true
+          go test ./split ./tun ./dnsblock
           gomobile init
           mkdir -p ../app/libs
           # 16 KB memory pages (Google Play requires apps to support them): the engine's library must be aligned to 16 KB
