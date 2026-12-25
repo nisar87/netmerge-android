@@ -10,7 +10,8 @@ import java.io.File
  * goes here: test scripts read it over adb, and diagnostics sends it (Diagnostics.kt).
  *
  * Kept to about 2 MB: at 1 MB the file becomes events.1.log (the one before is dropped) and a new one begins.
- * Never written: sites, addresses or which apps are used (the diagnostics promise).
+ * Never written: sites, addresses or which apps are used (the diagnostics promise); IP addresses in error messages are
+ * masked on the way in (scrub).
  *
  * Words the test scripts look for ("started", "stopped", "resumed", "mobile held", "mobile released") are written only
  * by the merging service for those events; other lines must not use them.
@@ -30,9 +31,24 @@ object EventLog {
             synchronized(this) {
                 val f = File(d, "events.log")
                 if (f.length() > MAX) f.renameTo(File(d, "events.1.log"))
-                f.appendText("${System.currentTimeMillis()} ${what.replace('\n', ' ')}\n")
+                f.appendText("${System.currentTimeMillis()} ${scrub(what.replace('\n', ' '))}\n")
             }
         }
+    }
+
+    private val v4 = Regex("""(?<![0-9.])(?:\d{1,3}\.){3}\d{1,3}(?!\.?\d)""")
+    private val v6 = Regex("""(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{0,4}:){2,7}(?:[0-9A-Fa-f]{1,4}|<ip>)?(?:%[0-9A-Za-z_.]+)?(?![0-9A-Za-z:])""")
+
+    /**
+     * The text with IP addresses replaced by "<ip>", for what is written to the log and sent in reports (they must
+     * never hold addresses): error messages carry them ("failed to connect to /142.250.1.1 (port 443) from
+     * /10.0.0.5", Go's "dial tcp 1.2.3.4:443: ..."). IPv6 only with "::" or all eight groups, so times ("12:30:45")
+     * stay; ports stay ("<ip>:443"). The phone's own log (logcat) keeps the full text.
+     */
+    fun scrub(s: String): String {
+        if (s.none { it == '.' || it == ':' }) return s
+        val a = v4.replace(s, "<ip>")
+        return v6.replace(a) { m -> if (m.value.contains("::") || m.value.count { it == ':' } >= 7) "<ip>" else m.value }
     }
 
     /** A failure with its cause: the exception's type, message and where it happened (the first lines of NetMerge's
