@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
         tabRequest.value = intent.getStringExtra("tab")
         if (intent.getBooleanExtra("speedtest", false)) { tabRequest.value = "test"; speedTest.value = true }
         checkUpdates.value = intent.getBooleanExtra("checkupdates", false)
+        if (savedInstanceState == null) downloadIntent(intent)
         setContent { NetMergeTheme { App(pending, tabRequest, speedTest, checkUpdates) } }
     }
 
@@ -70,6 +71,39 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra("speedtest", false)) { tabRequest.value = "test"; speedTest.value = true }
         if (intent.getBooleanExtra("checkupdates", false)) checkUpdates.value = true
         if (intent.getBooleanExtra("senddiagnostics", false)) Diagnostics.maybeSend(this, force = true)
+        downloadIntent(intent)
+    }
+
+    /**
+     * A link shared to "Download with NetMerge" (or a finished download's notification tapped): starts a fast download
+     * and shows it on the Speed tab. Tests: am start -a android.intent.action.SEND -t text/plain
+     * --es android.intent.extra.TEXT <link> -n dev.netmerge.android/.ShareDownload [--ez wifionly true]
+     * [--ei slowmobilekbps 8000: mobile data held slow, to check the end].
+     */
+    private fun downloadIntent(intent: Intent) {
+        intent.getStringExtra(EXTRA_OPEN_DOWNLOAD)?.let { u ->
+            intent.removeExtra(EXTRA_OPEN_DOWNLOAD)
+            FastDownloads.open(this, android.net.Uri.parse(u), intent.getStringExtra(EXTRA_OPEN_MIME) ?: "")
+            return
+        }
+        if (intent.action != Intent.ACTION_SEND) return
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        intent.action = null // not again when the screen is made anew
+        val link = FastDownload.findLink(text)
+        if (link == null) {
+            EventLog.add(this, "ui: something without a link was shared to download")
+            android.widget.Toast.makeText(this, "There is no web link to download in what was shared.", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        EventLog.add(this, "ui: a link was shared to download")
+        tabRequest.value = "test"
+        if (FastDownloads.state.value.running) android.widget.Toast.makeText(this, "A download is already running. Wait for it to finish or cancel it.", android.widget.Toast.LENGTH_LONG).show()
+        else FastDownloads.start(this, link, intent.getBooleanExtra("wifionly", false), intent.getIntExtra("slowmobilekbps", 0))
+    }
+
+    companion object {
+        const val EXTRA_OPEN_DOWNLOAD = "dev.netmerge.android.OPEN_DOWNLOAD"
+        const val EXTRA_OPEN_MIME = "dev.netmerge.android.OPEN_MIME"
     }
 }
 

@@ -106,6 +106,10 @@ fun SpeedTestScreen(merging: Boolean) {
                 "enough to show the full merged speed. About a minute.",
             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(),
         )
+        // a download running or just done is shown first (a shared link opens this tab); otherwise at the end
+        val dl by dev.netmerge.android.FastDownloads.state
+        val downloadFirst = dl.running || dl.finished
+        if (downloadFirst) { Spacer(Modifier.height(12.dp)); FastDownloadCard() }
         Spacer(Modifier.height(12.dp))
         val color = if (s.upload) Brand.Amber else scheme.primary
         val shown = if (s.running) s.now else (s.rows.lastOrNull()?.down ?: 0.0)
@@ -164,6 +168,7 @@ fun SpeedTestScreen(merging: Boolean) {
             Text("Merging is on: apps using the internet now share the networks with the test and lower its numbers.",
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
+        if (!downloadFirst) { Spacer(Modifier.height(20.dp)); FastDownloadCard() }
         Spacer(Modifier.height(24.dp))
     }
 }
