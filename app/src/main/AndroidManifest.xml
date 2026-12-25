@@ -9,6 +9,9 @@
     <!-- VPN apps use the "system exempted" foreground type (allowed for apps holding the VPN permission) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- fast download: runs in the foreground as a data transfer, keeps the phone awake until the file is complete -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- the list of apps that can be left out of merging (launcher apps only) -->
     <queries>
@@ -34,6 +37,25 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- "Download with NetMerge" in the share sheet: a shared link is downloaded over Wi-Fi and mobile data at once -->
+        <activity-alias
+            android:name=".ShareDownload"
+            android:targetActivity=".MainActivity"
+            android:label="Download with NetMerge"
+            android:icon="@mipmap/ic_launcher"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity-alias>
+
+        <service
+            android:name=".DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <service
             android:name=".MergeVpnService"

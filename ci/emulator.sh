@@ -40,6 +40,7 @@ sh ci/memory.sh || exit 1
 sh ci/system.sh || exit 1
 sh ci/blocking.sh || exit 1
 sh ci/speedtest.sh || exit 1
+sh ci/fastdownload.sh || exit 1
 sh ci/wifionly.sh || exit 1
 sh ci/review.sh || exit 1
 sh ci/widget.sh || exit 1
@@ -72,7 +73,7 @@ adb shell am force-stop dev.netmerge.android
 adb shell run-as dev.netmerge.android rm -f shared_prefs/settings.xml || true
 adb shell am start -n dev.netmerge.android/.MainActivity; sleep 4; adb shell screencap -p /sdcard/screen-welcome.png; adb pull /sdcard/screen-welcome.png . || true
 # the screenshots in the log (artifacts cannot always be downloaded): between the markers, base64
-for f in screen-large-home.png screen-large-test.png screen-large-settings.png screen-speedtest-running.png screen-speedtest.png screen-merging.png screen-off.png screen-block.png screen-settings.png screen-notification.png screen-welcome.png; do [ -f $f ] && { echo "BEGIN-$f"; base64 -w0 $f; echo; echo "END-$f"; }; done
+for f in screen-large-home.png screen-large-test.png screen-large-settings.png screen-speedtest-running.png screen-speedtest.png screen-download.png screen-merging.png screen-off.png screen-block.png screen-settings.png screen-notification.png screen-welcome.png; do [ -f $f ] && { echo "BEGIN-$f"; base64 -w0 $f; echo; echo "END-$f"; }; done
 
 # the shrunk build for real phones: installs over the debug build, starts, and pages open through it
 adb install -r app/build/outputs/apk/release/app-universal-release.apk || { echo "the release build did not install"; exit 1; }

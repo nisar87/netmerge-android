@@ -24,6 +24,10 @@ when both networks are fast; a network dropping mid-download stalls it for under
   ads blocked today.
 - **Speed test, built in:** Wi-Fi alone, mobile data alone, then both together, download and upload, with 16
   connections at once (enough to show what merging adds); says how much mobile data it used.
+- **Fast download:** share a link to "Download with NetMerge" (or paste it on the Speed tab) and one big file comes
+  over Wi-Fi and mobile data at the same time, in pieces, into Downloads; idle connections take over the back part of
+  the slowest piece at the end, so a slow network does not hold up the finish. Follows the mobile data limits and the
+  roaming setting; servers that do not allow pieces get a normal download on one network.
 - **Ad and tracker blocking:** block lists (HaGeZi) for every app while NetMerge is on; ads and trackers, a stronger
   list, malware and phishing; an allow list.
 - **Mobile data settings:** only when it helps (let go after a quiet minute, back for big downloads), a daily limit,
