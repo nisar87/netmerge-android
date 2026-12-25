@@ -58,7 +58,10 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Build the app and its tests
-        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest :app:assembleRelease :probe:assembleDebug :probe:assembleDebugAndroidTest && ls -la app/build/outputs/apk/debug app/build/outputs/apk/release
+        run: v=$(curl -s -H "Authorization: Bearer ${{ github.token }}" "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=1" | jq -r '.[0].tag_name' | sed 's/^v//')
+          echo "screenshots as version $v"
+          # the latest release's name (shown in Settings), and a code above every release's, so no update offer shows
+          ./gradlew --no-daemon -PversionName=$v -PversionCode=999999 assembleDebug assembleDebugAndroidTest :probe:assembleDebug :probe:assembleDebugAndroidTest && ls -la app/build/outputs/apk/debug app/build/outputs/apk/release
       - name: Take the screenshots
         uses: reactivecircus/android-emulator-runner@v2
         with:

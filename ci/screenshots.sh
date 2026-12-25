@@ -2,8 +2,8 @@
 # Screenshots for the README and docs (workflow "Screenshots", started by hand): every screen in light and dark,
 # on a full-size phone emulator with a clean status bar (demo mode), and the widget at its three sizes. Saved in shots/.
 mkdir -p shots
-shot() { sleep "${2:-3}"; adb shell screencap -p /sdcard/s.png; adb pull /sdcard/s.png "shots/$1.png" > /dev/null && echo "shot $1"; }
-app() { adb shell am start -n dev.netmerge.android/.MainActivity "$@" > /dev/null; }
+shot() { sleep "${2:-3}"; adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null 2>&1; adb shell screencap -p /sdcard/s.png; adb pull /sdcard/s.png "shots/$1.png" > /dev/null && echo "shot $1"; }
+app() { adb shell am start -n dev.netmerge.android/.MainActivity --ez nowidgetoffer true "$@" > /dev/null; }
 up() { adb shell input swipe 540 1900 540 700 400; }
 download() { (adb shell am instrument -w -r -e class dev.netmerge.probe.ProbeTest#download -e conns 8 -e secs "$1" -e size 4000000000 dev.netmerge.probe.test/androidx.test.runner.AndroidJUnitRunner > /dev/null &); }
 
@@ -16,6 +16,10 @@ adb install -r probe/build/outputs/apk/debug/probe-debug.apk
 adb install -r probe/build/outputs/apk/androidTest/debug/probe-debug-androidTest.apk
 adb shell appops set dev.netmerge.android ACTIVATE_VPN allow
 adb shell pm grant dev.netmerge.android android.permission.POST_NOTIFICATIONS || true
+# no "isn't responding" boxes over the pictures (the emulator's launcher is slow just after start)
+adb shell settings put global hide_error_dialogs 1
+adb shell settings put global anr_show_background 0 || true
+sleep 45
 
 # a clean status bar: 12:00, full battery, full Wi-Fi and 4G bars, no notification icons
 adb shell settings put global sysui_demo_allowed 1
@@ -38,19 +42,18 @@ pass() { # $1: suffix ("" or "-dark")
   app --es tab settings --es settingspage battery; shot "settings-battery$s"
 }
 
-# the welcome, as on a new install
+# the welcome, as on a new install (no extras: those skip it)
 adb shell am force-stop dev.netmerge.android
-app; shot welcome 5
+adb shell am start -n dev.netmerge.android/.MainActivity > /dev/null; shot welcome 5
 pass ""
-# the notification while merging
-app --ez merge true --es tab home; sleep 3
-adb shell cmd statusbar expand-notifications; shot notification 3; adb shell cmd statusbar collapse
 # the speed test with its result (runs on the emulator's networks)
 app --ez merge false; sleep 2
+adb shell dumpsys connectivity | grep "ni{" | cut -c1-120
 app --ez speedtest true; sleep 60; shot speed-test-result 1
-# a fast download running
+# a fast download running, with merging on
+app --ez merge true --es tab test; sleep 4
 adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" -n dev.netmerge.android/.ShareDownload > /dev/null
-shot fast-download 5
+shot fast-download 4
 sleep 20
 adb shell "rm -f /sdcard/Download/google-chrome*"
 

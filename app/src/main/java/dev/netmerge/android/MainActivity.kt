@@ -58,6 +58,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && intent.hasExtra("merge")) pending += Intent(intent)
         tabRequest.value = intent.getStringExtra("tab")
         dev.netmerge.android.ui.SettingsPage.request.value = intent.getStringExtra("settingspage") // limits, battery
+        // screenshots (ci/screenshots.sh): the widget offer counts as answered
+        if (intent.getBooleanExtra("nowidgetoffer", false)) getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("widgetOffered", true).apply()
         if (intent.getBooleanExtra("speedtest", false)) { tabRequest.value = "test"; speedTest.value = true }
         checkUpdates.value = intent.getBooleanExtra("checkupdates", false)
         if (savedInstanceState == null) downloadIntent(intent)
