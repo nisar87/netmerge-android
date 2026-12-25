@@ -23,7 +23,7 @@ import android.widget.RemoteViews
  * No periodic updates (updatePeriodMillis 0) and nothing kept awake: the merging service pushes a new picture on each
  * change of state, and every ~6 s from its 2 s stats round while the screen is on (see MergeVpnService).
  */
-class MergeWidget : AppWidgetProvider() {
+open class MergeWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
         if (ids.isNotEmpty()) hasWidgets = true
         for (id in ids) m.updateAppWidget(id, views(c, m.getAppWidgetOptions(id)))
@@ -34,7 +34,8 @@ class MergeWidget : AppWidgetProvider() {
     }
 
     override fun onEnabled(c: Context) { hasWidgets = true; EventLog.add(c, "widget: added to the home screen") }
-    override fun onDisabled(c: Context) { hasWidgets = false; EventLog.add(c, "widget: last one removed") }
+    // per size: other sizes may still be placed, so the next update looks again
+    override fun onDisabled(c: Context) { hasWidgets = null; EventLog.add(c, "widget: last one of a size removed") }
 
     override fun onReceive(c: Context, intent: Intent) {
         super.onReceive(c, intent)
@@ -103,7 +104,7 @@ class MergeWidget : AppWidgetProvider() {
             if (hasWidgets == false) { lastState = s; return }
             c.logged("update the widget") {
                 val m = AppWidgetManager.getInstance(c) ?: return@logged
-                val ids = m.getAppWidgetIds(ComponentName(c, MergeWidget::class.java))
+                val ids = allIds(c, m)
                 hasWidgets = ids.isNotEmpty()
                 if (changed && ids.isNotEmpty()) EventLog.add(c, "widget: shows ${s.name.lowercase()}")
                 lastState = s
@@ -128,12 +129,17 @@ class MergeWidget : AppWidgetProvider() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
 
+        /** Every NetMerge widget placed, of all three entries in the picker. */
+        fun allIds(c: Context, m: AppWidgetManager): IntArray =
+            listOf(MergeWidget::class.java, MergeWidgetTiny::class.java, MergeWidgetLarge::class.java)
+                .flatMap { m.getAppWidgetIds(ComponentName(c, it)).toList() }.toIntArray()
+
         /** The launcher can add a widget when the app asks (most do; some older ones do not). */
         fun canPin(c: Context): Boolean = runCatching { AppWidgetManager.getInstance(c).isRequestPinAppWidgetSupported }.getOrDefault(false)
 
         /** A NetMerge widget is on a home screen now. */
         fun placed(c: Context): Boolean = runCatching {
-            AppWidgetManager.getInstance(c).getAppWidgetIds(ComponentName(c, MergeWidget::class.java)).isNotEmpty()
+            allIds(c, AppWidgetManager.getInstance(c)).isNotEmpty()
         }.getOrDefault(false)
 
         /** Asks the launcher to add the widget (it shows its own confirmation, and places it at 2x1). */
@@ -232,3 +238,9 @@ class MergeWidget : AppWidgetProvider() {
         }
     }
 }
+
+/** The widget's 1x1 entry in the picker (the same widget; it changes its layout with its size). */
+class MergeWidgetTiny : MergeWidget()
+
+/** The widget's 3x2 entry in the picker. */
+class MergeWidgetLarge : MergeWidget()
