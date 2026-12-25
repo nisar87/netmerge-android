@@ -514,7 +514,7 @@ func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 			e.untrack(out)
 		}
 	}()
-	buf := make([]byte, 64<<10)
+	buf := make([]byte, dnsBuf)
 	for {
 		_ = c.SetReadDeadline(time.Now().Add(idle))
 		k, err := c.Read(buf)
@@ -546,10 +546,10 @@ func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 			go func() {
 				defer close(done)
 				defer active.Add(-1)
-				b := make([]byte, 64<<10)
+				b := make([]byte, dnsBuf)
 				for {
 					_ = out.SetReadDeadline(time.Now().Add(idle))
-					k, err := out.Read(b)
+					k, err := readAnswer(out, b)
 					if err != nil {
 						break
 					}
@@ -577,6 +577,24 @@ func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 			})
 		}
 	}
+}
+
+// dnsBuf: the buffer for one DNS message (question or answer) over UDP. It was 64 KB, twice per DNS flow and once
+// more per retried question: with Android's resolver opening a new flow for almost every lookup, a busy page held
+// several MB in DNS buffers alone. Answers over UDP are as big as the asking app's EDNS size allows, and 1.1.1.1 and
+// 8.8.8.8 answer at most 1232 to 1400 bytes over UDP (bigger ones come with the TC bit, asking for TCP); 8 KB leaves
+// plenty of room. An answer that still fills the buffer is marked truncated (see readAnswer), never cut silently.
+const dnsBuf = 8 << 10
+
+// readAnswer reads one DNS answer into b. An answer that fills b may have been cut (a UDP read drops what does not
+// fit): it gets the TC (truncated) bit, as a DNS server sets it on an answer too big for UDP, and the app's resolver
+// asks again over TCP, which is relayed whole.
+func readAnswer(c net.Conn, b []byte) (int, error) {
+	k, err := c.Read(b)
+	if err == nil && k == len(b) && k > 2 {
+		b[2] |= 0x02
+	}
+	return k, err
 }
 
 // dnsWait: how long a DNS question waits for its answer before it is asked again elsewhere. Answers come in well
@@ -617,8 +635,8 @@ func (e *Engine) dnsFallback(c adapter.UDPConn, q []byte, first net.IP, firstNet
 				return false
 			}
 			_ = out.SetReadDeadline(time.Now().Add(3 * time.Second))
-			b := make([]byte, 64<<10)
-			k, err := out.Read(b)
+			b := make([]byte, dnsBuf)
+			k, err := readAnswer(out, b)
 			if err != nil {
 				return false
 			}

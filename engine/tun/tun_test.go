@@ -148,3 +148,24 @@ func TestDialingIsLimited(t *testing.T) {
 		t.Fatalf("tcp.busy=2 not in %q", log)
 	}
 }
+
+// A DNS answer that fills the buffer may have been cut: it is marked truncated (TC), so the app asks again over TCP.
+// A normal answer is passed on as it came.
+func TestDNSAnswerThatFillsTheBufferIsMarkedTruncated(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	small := make([]byte, 300)
+	go func() { _, _ = a.Write(small) }()
+	buf := make([]byte, dnsBuf)
+	k, err := readAnswer(b, buf)
+	if err != nil || k != 300 || buf[2]&0x02 != 0 {
+		t.Fatalf("small answer: k=%d err=%v flags=%#x, want 300 bytes without TC", k, err, buf[2])
+	}
+	big := make([]byte, dnsBuf+500)
+	go func() { _, _ = a.Write(big) }()
+	k, err = readAnswer(b, buf)
+	if err != nil || k != dnsBuf || buf[2]&0x02 == 0 {
+		t.Fatalf("big answer: k=%d err=%v flags=%#x, want a full buffer with TC", k, err, buf[2])
+	}
+}
