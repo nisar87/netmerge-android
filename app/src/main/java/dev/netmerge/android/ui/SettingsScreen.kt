@@ -61,6 +61,9 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
 
     // two settings have a page of their own (chips to choose from); the main list stays short
     var page by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(SettingsPage.request.value) {
+        SettingsPage.request.value?.let { page = it.takeIf { p -> p == "limits" || p == "battery" }; SettingsPage.request.value = null }
+    }
     androidx.activity.compose.BackHandler(enabled = page != null) { page = null }
 
     if (page == "limits") { SubPage(stringResource(R.string.settings_limits), onBack = { page = null }) {
@@ -267,6 +270,9 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
         Spacer(Modifier.height(24.dp))
     }
 }
+
+/** A settings page asked for from outside (screenshots: --es settingspage limits). */
+object SettingsPage { val request = mutableStateOf<String?>(null) }
 
 @Composable
 private fun limitText(l: Int): String =
