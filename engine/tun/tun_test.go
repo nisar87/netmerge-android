@@ -5,6 +5,12 @@ import (
 	"strings"
 	"testing"
 
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
+	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
+	"gvisor.dev/gvisor/pkg/tcpip/stack"
+	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
+	"gvisor.dev/gvisor/pkg/waiter"
+
 	"github.com/nisar87/netmerge-android/engine/events"
 	"github.com/nisar87/netmerge-android/engine/split"
 )
@@ -189,5 +195,46 @@ func TestConnectionOpenedAfterItsNetworkLeftIsClosed(t *testing.T) {
 	defer ok.Close()
 	if !e.track(ok, 2) || e.Open() != 1 {
 		t.Fatalf("a connection on mobile data was not taken (open %d)", e.Open())
+	}
+}
+
+// appConn is shaped like tun2socks' tcpConn (a *gonet.TCPConn embedded, and the endpoint's ID).
+type appConn struct {
+	*gonet.TCPConn
+	id int
+}
+
+// An app's connection whose outgoing side failed is reset: resetApp finds the gVisor endpoint inside tun2socks'
+// connection type and asks for a reset on close (SO_LINGER 0). Anything else is closed normally.
+func TestResetAppFindsTheEndpoint(t *testing.T) {
+	s := stack.New(stack.Options{
+		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
+		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol},
+	})
+	defer s.Destroy()
+	var wq waiter.Queue
+	ep, err := s.NewEndpoint(tcp.ProtocolNumber, ipv4.ProtocolNumber, &wq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &appConn{TCPConn: gonet.NewTCPConn(&wq, ep), id: 1}
+	if got := endpointOf(c); got != ep {
+		t.Fatalf("endpoint not found inside the connection: %v", got)
+	}
+	if got := endpointOf(c.TCPConn); got != ep {
+		t.Fatalf("endpoint not found in a gonet connection: %v", got)
+	}
+	resetApp(c)
+	if l := ep.SocketOptions().GetLinger(); !l.Enabled || l.Timeout != 0 {
+		t.Fatalf("linger %+v, want enabled with no timeout (a reset)", l)
+	}
+	p, q := net.Pipe()
+	defer q.Close()
+	if endpointOf(p) != nil {
+		t.Fatal("a pipe has no endpoint")
+	}
+	resetApp(p) // closed normally
+	if _, err := p.Write([]byte("x")); err == nil {
+		t.Fatal("the pipe was not closed")
 	}
 }

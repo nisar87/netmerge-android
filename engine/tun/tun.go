@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"reflect"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -15,11 +16,14 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/xjasonlyu/tun2socks/v2/core"
 	"github.com/xjasonlyu/tun2socks/v2/core/adapter"
 	"github.com/xjasonlyu/tun2socks/v2/core/device/fdbased"
 	"github.com/xjasonlyu/tun2socks/v2/core/option"
+	"gvisor.dev/gvisor/pkg/tcpip"
+	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/stack"
 
 	"github.com/nisar87/netmerge-android/engine/dnsblock"
@@ -495,9 +499,58 @@ func (e *Engine) relayTCP(c adapter.TCPConn) {
 	defer e.Split.Done(flow)
 	done := make(chan struct{}, 2)
 	go func() { copyCount(out, c, tx, nil); closeWrite(out); done <- struct{}{} }()
-	go func() { copyCount(c, out, rx, flow); closeWrite(c); done <- struct{}{} }()
+	go func() {
+		if err := copyCount(c, out, rx, flow); err != nil {
+			// the outgoing connection failed (its network left and SetNets closed it, the server reset it, a
+			// timeout): the app gets a reset, not a normal end. With a normal end (FIN) a cut download could look
+			// complete, and the app's side stayed half open until the app itself closed it.
+			resetApp(c)
+		} else {
+			closeWrite(c)
+		}
+		done <- struct{}{}
+	}()
 	<-done
 	<-done
+}
+
+// resetApp closes an app's TCP connection with a reset (RST): SO_LINGER with a zero timeout on the engine's own
+// socket, then Close. The endpoint is not reachable through tun2socks' connection type, so it is found by
+// reflection; should that ever fail (a newer tun2socks), the connection is closed normally.
+func resetApp(c net.Conn) {
+	if ep := endpointOf(c); ep != nil {
+		ep.SocketOptions().SetLinger(tcpip.LingerOption{Enabled: true, Timeout: 0})
+	}
+	_ = c.Close()
+}
+
+// endpointOf finds the gVisor endpoint of an app's TCP connection: a *gonet.TCPConn, or a struct that embeds one
+// (tun2socks' tcpConn). nil when it cannot be found.
+func endpointOf(c net.Conn) (ep tcpip.Endpoint) {
+	defer func() {
+		if recover() != nil {
+			ep = nil
+		}
+	}()
+	g, ok := c.(*gonet.TCPConn)
+	if !ok {
+		v := reflect.ValueOf(c)
+		if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+			return nil
+		}
+		f := v.Elem().FieldByName("TCPConn")
+		if !f.IsValid() || !f.CanInterface() {
+			return nil
+		}
+		if g, ok = f.Interface().(*gonet.TCPConn); !ok || g == nil {
+			return nil
+		}
+	}
+	f := reflect.ValueOf(g).Elem().FieldByName("ep")
+	if !f.IsValid() || f.Type() != reflect.TypeOf((*tcpip.Endpoint)(nil)).Elem() {
+		return nil
+	}
+	return *(*tcpip.Endpoint)(unsafe.Pointer(f.UnsafeAddr()))
 }
 
 // hideV6Answer answers an IPv6 (AAAA) question with "no addresses" while a network without IPv6 is in use, and
@@ -708,19 +761,24 @@ func (e *Engine) relayUDP(c adapter.UDPConn) {
 	<-done
 }
 
-func copyCount(dst io.Writer, src io.Reader, n *atomic.Int64, flow *split.Flow) {
+// copyCount copies src to dst until either ends. It returns src's error when src failed (not a normal end, and not
+// dst failing: that is the other direction's to tell).
+func copyCount(dst io.Writer, src io.Reader, n *atomic.Int64, flow *split.Flow) error {
 	buf := make([]byte, 32<<10)
 	for {
 		k, err := src.Read(buf)
 		if k > 0 {
 			if _, werr := dst.Write(buf[:k]); werr != nil {
-				return
+				return nil
 			}
 			n.Add(int64(k))
 			flow.Got()
 		}
+		if err == io.EOF {
+			return nil
+		}
 		if err != nil {
-			return
+			return err
 		}
 	}
 }
