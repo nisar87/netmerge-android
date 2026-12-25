@@ -24,10 +24,11 @@ if [ $seetun = 1 ]; then
   fi
   echo "VPN closed $i s after the pause"
 fi
-# Home's switch says "Paused" while paused (#53); only told, not checked (the switch's text is a UI detail)
+# Home's switch says "Paused" while paused (#53); only told, not checked (the switch's text is a UI detail). The
+# switch is one TalkBack item, so the UI dump may show its description ("Merging is paused ...") instead of its text.
 adb shell am start -n dev.netmerge.android/.MainActivity --es tab home; sleep 3
 adb shell uiautomator dump /sdcard/battery-ui.xml > /dev/null 2>&1
-adb shell cat /sdcard/battery-ui.xml 2>/dev/null | grep -q 'text="Paused"' && echo "battery: Home says Paused" || echo "::warning::battery: Home's switch does not say Paused while paused"
+adb shell cat /sdcard/battery-ui.xml 2>/dev/null | grep -q -e 'text="Paused"' -e 'content-desc="Merging is paused' && echo "battery: Home says Paused" || echo "::warning::battery: Home's switch does not say Paused while paused"
 # apps keep working on the normal network
 adb shell am instrument -w -r -e class dev.netmerge.probe.ProbeTest#pagesOpen dev.netmerge.probe.test/androidx.test.runner.AndroidJUnitRunner | grep -q "^OK (" || fail "pages failed while paused"
 adb shell dumpsys battery set ac 1
