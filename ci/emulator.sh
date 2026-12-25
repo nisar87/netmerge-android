@@ -41,6 +41,7 @@ sh ci/system.sh || exit 1
 sh ci/blocking.sh || exit 1
 sh ci/speedtest.sh || exit 1
 sh ci/wifionly.sh || exit 1
+sh ci/review.sh || exit 1
 sh ci/upload.sh || true
 adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true; sleep 4
 (adb shell am instrument -w -r -e class dev.netmerge.probe.ProbeTest#download -e conns 8 -e secs 12 -e size 4000000000 dev.netmerge.probe.test/androidx.test.runner.AndroidJUnitRunner > /dev/null &) ; sleep 6
@@ -113,4 +114,7 @@ adb shell am start -n dev.netmerge.android/.MainActivity --ez senddiagnostics tr
 d=$(adb shell run-as dev.netmerge.android cat files/diagnostics.log 2>/dev/null)
 echo "diagnostics: $d"
 echo "$d" | grep -q "sent=200" || { echo "the diagnostics report was not accepted"; exit 1; }
+# no addresses in what the release build's session wrote (merging, the update check, diagnostics): EventLog.scrub
+adb shell run-as dev.netmerge.android cat files/events.log > final-events.txt
+sh ci/privacy.sh final-events.txt "the release build's session" || exit 1
 echo "release build: OK"

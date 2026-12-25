@@ -15,6 +15,10 @@ adb shell am instrument -w -r -e class dev.netmerge.probe.ProbeTest#download -e 
 sleep 3
 ev | grep -v stats | cut -c1-160
 ev | grep -q "mobile released: daily limit reached" || { echo "the daily limit did not stop mobile data"; exit 1; }
+# and the user is told, once (beta.27): a notification, written to the log as "alert: <title>"
+ev | grep -q "alert: Daily mobile data limit reached" || { echo "no notification for the daily limit"; ev | grep -E "alert|limit" | tail -5 | cut -c1-160; exit 1; }
+[ "$(ev | grep -c "alert: Daily mobile data limit reached")" -eq 1 ] || { echo "the daily limit notification came more than once"; exit 1; }
+adb shell dumpsys notification --noredact 2>/dev/null | grep -q "Daily mobile data limit reached" && echo "limit: notification shown" || echo "limit: notification not found in dumpsys (permission?)"
 # and Wi-Fi alone still works
 adb shell am instrument -w -r -e class dev.netmerge.probe.ProbeTest#pagesOpen $P | grep -q "^OK (" || { echo "pages failed after the limit"; exit 1; }
 adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false; sleep 2
