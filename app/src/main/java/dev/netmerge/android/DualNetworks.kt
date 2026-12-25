@@ -214,8 +214,12 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
     /** The networks for the engine: name, Android handle, and whether each reaches IPv4 / IPv6 addresses. */
     fun engineJson(): String = Kind.values().filter { usable(it) }.mapNotNull { kind ->
         val n = networks[kind] ?: return@mapNotNull null
-        val addrs = cm.getLinkProperties(n)?.linkAddresses?.map { it.address } ?: emptyList()
-        val v4 = addrs.any { it is java.net.Inet4Address }
+        val lp = cm.getLinkProperties(n)
+        val addrs = lp?.linkAddresses?.map { it.address } ?: emptyList()
+        // IPv4 also through 464XLAT: mobile networks with IPv6 alone (common in the US and India) reach IPv4 addresses
+        // through the phone's clat, which is not among the network's own addresses; Android names its NAT64 prefix.
+        val xlat = android.os.Build.VERSION.SDK_INT >= 30 && lp?.nat64Prefix != null
+        val v4 = addrs.any { it is java.net.Inet4Address } || xlat
         val v6 = addrs.any { it is java.net.Inet6Address && !it.isLinkLocalAddress && !it.isSiteLocalAddress && (it.address[0].toInt() and 0xfe) != 0xfc }
         """{"name":"${kind.name.lowercase()}","handle":${n.networkHandle},"v4":$v4,"v6":$v6}"""
     }.joinToString(",", "[", "]")

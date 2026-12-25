@@ -35,7 +35,15 @@ var (
 	VirtualDNS4 = net.IPv4(10, 111, 0, 53).To4()
 	VirtualDNS6 = net.ParseIP("fd6e:6d65:7267::53")
 	upstreamDNS = []net.IP{net.IPv4(1, 1, 1, 1).To4(), net.IPv4(8, 8, 8, 8).To4()}
+	// upstreamDNS6: the same servers on IPv6, for when no network takes IPv4 (a mobile network with IPv6 alone and
+	// no 464XLAT: IPv4 questions would have nowhere to go)
+	upstreamDNS6 = []net.IP{net.ParseIP("2606:4700:4700::1111"), net.ParseIP("2001:4860:4860::8888")}
 )
+
+// keepHidingV6: how long IPv6 stays hidden after the last network without IPv6 left. Wi-Fi is often lost and back a
+// second later; showing IPv6 again for that second sent the apps' new connections, which keep IPv6 addresses for
+// minutes, to mobile data alone.
+const keepHidingV6 = 15 * time.Minute
 
 func isVirtualDNS(ip net.IP) bool { return ip.Equal(VirtualDNS4) || ip.Equal(VirtualDNS6) }
 
@@ -61,6 +69,8 @@ type Engine struct {
 	// the traffic (big sites are on IPv6) went to mobile data next to faster Wi-Fi (seen on a Galaxy S26 Ultra:
 	// 1139 connections on mobile, 121 on Wi-Fi, while the splitter gave each about half).
 	hideV6 atomic.Bool
+	v4only time.Time // when a network without IPv6 was last in use (under hideMu)
+	hideMu sync.Mutex
 	// v6hidden: IPv6 lookups answered "no addresses" while hideV6 is on. Counted here, not with the connections
 	// that failed: it is intended, and once a minute it filled the "connections that failed" line in reports.
 	v6hidden atomic.Int64
@@ -189,6 +199,13 @@ func (e *Engine) setHideV6(nets []split.Net) {
 			allV4 = false
 		}
 	}
+	e.hideMu.Lock()
+	if hide {
+		e.v4only = time.Now()
+	} else if !e.v4only.IsZero() && time.Since(e.v4only) < keepHidingV6 {
+		hide = true // the network without IPv6 left a moment ago: it is likely back soon (see keepHidingV6)
+	}
+	e.hideMu.Unlock()
 	hide = hide && allV4
 	if e.hideV6.Swap(hide) != hide {
 		if hide {
@@ -428,9 +445,11 @@ func (e *Engine) relayTCP(c adapter.TCPConn) {
 	rx, tx, active := e.Split.Counter(n.Name)
 	active.Add(1)
 	defer active.Add(-1)
+	flow := e.Split.Flow(n.Name) // tells the splitter whether this connection wants data now
+	defer e.Split.Done(flow)
 	done := make(chan struct{}, 2)
-	go func() { copyCount(out, c, tx); closeWrite(out); done <- struct{}{} }()
-	go func() { copyCount(c, out, rx); closeWrite(c); done <- struct{}{} }()
+	go func() { copyCount(out, c, tx, nil); closeWrite(out); done <- struct{}{} }()
+	go func() { copyCount(c, out, rx, flow); closeWrite(c); done <- struct{}{} }()
 	<-done
 	<-done
 }
@@ -450,7 +469,11 @@ func (e *Engine) hideV6Answer(q []byte) ([]byte, bool) {
 
 // upstream: the real DNS server for the next question to the VPN's own DNS address (taking turns).
 func (e *Engine) upstream() net.IP {
-	return upstreamDNS[int(e.dnsN.Add(1))%len(upstreamDNS)]
+	list := upstreamDNS
+	if len(e.Split.Ranked(false)) == 0 && len(e.Split.Ranked(true)) > 0 {
+		list = upstreamDNS6
+	}
+	return list[int(e.dnsN.Add(1))%len(list)]
 }
 
 // relayDNS handles one app's DNS flow: questions for blocked names are answered here; the rest go to the DNS
@@ -504,7 +527,7 @@ func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 			go func() {
 				defer close(done)
 				defer active.Add(-1)
-				copyPackets(c, out, rx, idle)
+				copyPackets(c, out, rx, idle, nil)
 				c.Close() // the server went quiet: end the flow (the app asks again on a new one)
 			}()
 		}
@@ -532,17 +555,19 @@ func (e *Engine) relayUDP(c adapter.UDPConn) {
 	rx, tx, active := e.Split.Counter(n.Name)
 	active.Add(1)
 	defer active.Add(-1)
+	flow := e.Split.Flow(n.Name)
+	defer e.Split.Done(flow)
 	idle := 60 * time.Second
 	done := make(chan struct{}, 2)
-	go func() { copyPackets(out, c, tx, idle); done <- struct{}{} }()
-	go func() { copyPackets(c, out, rx, idle); done <- struct{}{} }()
+	go func() { copyPackets(out, c, tx, idle, nil); done <- struct{}{} }()
+	go func() { copyPackets(c, out, rx, idle, flow); done <- struct{}{} }()
 	<-done
 	c.Close()
 	out.Close()
 	<-done
 }
 
-func copyCount(dst io.Writer, src io.Reader, n *atomic.Int64) {
+func copyCount(dst io.Writer, src io.Reader, n *atomic.Int64, flow *split.Flow) {
 	buf := make([]byte, 32<<10)
 	for {
 		k, err := src.Read(buf)
@@ -551,6 +576,7 @@ func copyCount(dst io.Writer, src io.Reader, n *atomic.Int64) {
 				return
 			}
 			n.Add(int64(k))
+			flow.Got()
 		}
 		if err != nil {
 			return
@@ -558,7 +584,7 @@ func copyCount(dst io.Writer, src io.Reader, n *atomic.Int64) {
 	}
 }
 
-func copyPackets(dst net.Conn, src net.Conn, n *atomic.Int64, idle time.Duration) {
+func copyPackets(dst net.Conn, src net.Conn, n *atomic.Int64, idle time.Duration, flow *split.Flow) {
 	buf := make([]byte, 64<<10)
 	for {
 		_ = src.SetReadDeadline(time.Now().Add(idle))
@@ -570,6 +596,7 @@ func copyPackets(dst net.Conn, src net.Conn, n *atomic.Int64, idle time.Duration
 			return
 		}
 		n.Add(int64(k))
+		flow.Got()
 	}
 }
 

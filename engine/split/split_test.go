@@ -212,11 +212,15 @@ func TestVerySlowBusyNetworkLosesShareQuickly(t *testing.T) {
 	}
 	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
 	wrx, _, _ = s.Counter("wifi")
-	mrx, _, mact := s.Counter("mobile")
-	mact.Add(3) // connections open on mobile
+	mrx, _, _ := s.Counter("mobile")
+	// three connections on mobile receiving a little every second: they want data and get almost none
+	f1, f2, f3 := s.Flow("mobile"), s.Flow("mobile"), s.Flow("mobile")
 	for i := 0; i < 30; i++ {
 		wrx.Add(6_000_000)
 		mrx.Add(4_000) // about 32 kbps
+		f1.Got()
+		f2.Got()
+		f3.Got()
 		s.Tick(1)
 	}
 	got := picks(&s, 1000, false)
@@ -343,23 +347,27 @@ func shareOf(s *Splitter, name string) float64 {
 	return -1
 }
 
-// trickledWifi: Wi-Fi was as fast as mobile data, then for a minute carried nothing on the one quiet connection it
-// kept open (a push message socket) while mobile data moved 700 KB/s: it is cut to a trickle.
+// trickledWifi: Wi-Fi was as fast as mobile data, then for 20 s a download on it got only 2 KB a second (a stalled
+// link) while mobile data moved 700 KB/s: it is cut to a trickle. (A quiet connection that receives nothing no
+// longer does this: see TestQuietWifiNextToBusyMobileKeepsShare.)
 func trickledWifi(t *testing.T) (s *Splitter, wrx, mrx interface{ Add(int64) int64 }) {
 	s = &Splitter{}
 	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
-	w, _, wact := s.Counter("wifi")
+	w, _, _ := s.Counter("wifi")
 	m, _, _ := s.Counter("mobile")
 	for i := 0; i < 25; i++ {
 		w.Add(1_000_000)
 		m.Add(1_000_000)
 		s.Tick(1)
 	}
-	wact.Add(1)
+	f := s.Flow("wifi")
 	for i := 0; i < 20; i++ {
 		m.Add(700_000)
+		w.Add(2_000)
+		f.Got()
 		s.Tick(1)
 	}
+	s.Done(f)
 	if sh := shareOf(s, "wifi"); sh > 0.05 {
 		t.Fatalf("setup: quiet Wi-Fi not cut to a trickle, share %.2f", sh)
 	}
@@ -404,8 +412,10 @@ func TestTrickledNetworkGetsASecondChance(t *testing.T) {
 func TestSlowNetworkSecondChancesBackOff(t *testing.T) {
 	s, wrx, mrx := trickledWifi(t)
 	fair := 0
+	f := s.Flow("wifi")         // a download on Wi-Fi that gets almost nothing
 	for i := 0; i < 1800; i++ { // half an hour: Wi-Fi carries 1 KB/s whatever it is given
 		wrx.Add(1_000)
+		f.Got()
 		mrx.Add(700_000)
 		s.Tick(1)
 		if shareOf(s, "wifi") > 0.1 {
@@ -600,5 +610,91 @@ func TestMuchSlowerDoesNotFlap(t *testing.T) {
 	}
 	if n != 2 { // trickle, then its share back
 		t.Fatalf("wifi's treatment changed %d times, want 2: %q", n, notes)
+	}
+}
+
+// Review, 25 December: fast Wi-Fi holding only quiet connections (push, chat) next to a big download on mobile data
+// was judged slow and cut to a trickle; a quiet connection now says nothing about a network's speed.
+func TestQuietWifiNextToBusyMobileKeepsShare(t *testing.T) {
+	var s Splitter
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
+	wrx, _, wact := s.Counter("wifi")
+	mrx, _, _ := s.Counter("mobile")
+	for i := 0; i < 25; i++ { // learned: Wi-Fi 8 MB/s, mobile 2 MB/s
+		wrx.Add(8_000_000)
+		mrx.Add(2_000_000)
+		s.Tick(1)
+	}
+	wact.Add(4) // four quiet connections stay open on Wi-Fi
+	quiet := []*Flow{s.Flow("wifi"), s.Flow("wifi"), s.Flow("wifi"), s.Flow("wifi")}
+	dl := s.Flow("mobile")
+	for i := 0; i < 120; i++ {
+		mrx.Add(2_000_000) // a download on mobile
+		dl.Got()
+		if i%30 == 0 {
+			wrx.Add(200) // a keep-alive now and then
+			quiet[0].Got()
+		}
+		s.Tick(1)
+	}
+	if sh := shareOf(&s, "wifi"); sh < 0.6 {
+		t.Fatalf("quiet fast Wi-Fi share %.2f next to a download on slower mobile, want most new connections", sh)
+	}
+}
+
+// A network busy with downloads gets fewer new connections than an idle one as fast.
+func TestBusyNetworkGetsFewerNewConnections(t *testing.T) {
+	var s Splitter
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
+	wrx, _, _ := s.Counter("wifi")
+	mrx, _, _ := s.Counter("mobile")
+	for i := 0; i < 25; i++ { // both 4 MB/s
+		wrx.Add(4_000_000)
+		mrx.Add(4_000_000)
+		s.Tick(1)
+	}
+	fs := []*Flow{s.Flow("mobile"), s.Flow("mobile"), s.Flow("mobile"), s.Flow("mobile")}
+	for i := 0; i < 5; i++ {
+		mrx.Add(4_000_000)
+		for _, f := range fs {
+			f.Got()
+		}
+		s.Tick(1)
+	}
+	if sh := shareOf(&s, "wifi"); sh < 0.6 {
+		t.Fatalf("idle Wi-Fi share %.2f next to mobile busy with 4 downloads, want more than half", sh)
+	}
+}
+
+// Wi-Fi lost and back a second later keeps what was learned about it (it came back as a new network at the
+// other's speed, with a fair share, and had to learn again).
+func TestNetworkBackAfterABlipKeepsWhatWasLearned(t *testing.T) {
+	var s Splitter
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
+	wrx, _, _ := s.Counter("wifi")
+	mrx, _, _ := s.Counter("mobile")
+	for i := 0; i < 25; i++ {
+		wrx.Add(8_000_000)
+		mrx.Add(1_000_000)
+		s.Tick(1)
+	}
+	before := shareOf(&s, "wifi")
+	s.SetNets([]Net{{Name: "mobile", V4: true}})
+	s.Tick(1)
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
+	after := shareOf(&s, "wifi")
+	if math.Abs(after-before) > 0.02 {
+		t.Fatalf("Wi-Fi share %.2f before the blip, %.2f after", before, after)
+	}
+	// after keepGone it is a new network again
+	s.SetNets([]Net{{Name: "mobile", V4: true}})
+	for i := 0; i < int(keepGone)+2; i++ {
+		s.Tick(1)
+	}
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true}})
+	for _, st := range s.Stats() {
+		if st.Name == "wifi" && st.Cap == 8_000_000 {
+			t.Fatal("Wi-Fi gone for longer than keepGone still has its old speed")
+		}
 	}
 }
