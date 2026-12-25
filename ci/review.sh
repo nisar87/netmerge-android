@@ -47,8 +47,9 @@ else
 fi
 
 # 2. 75 s of merging with no test traffic
-sleep 75
+sleep 80
 ev > review-events.txt
+now=$(adb shell date +%s%3N | tr -d '\r')
 grep -E '^[0-9]+ stats ' review-events.txt | awk -v t0="$t0" '$1 >= t0' > review-stats.txt
 n=$(wc -l < review-stats.txt)
 span=$(( ( $(tail -1 review-stats.txt | cut -d' ' -f1) - $(head -1 review-stats.txt | cut -d' ' -f1) ) / 1000 ))
@@ -61,6 +62,10 @@ sed -E 's/"(heapKB|goroutines|share|cap|rtt)":[-0-9.eE]+//g' review-stats.txt | 
   END { printf "same=%d maxgap=%d\n", same, max; exit !(same == 0 && max <= 66000) }' > review-rule.txt
 r=$?; cat review-rule.txt
 [ "$r" -eq 0 ] || { echo "stats lines: an unchanged line within a minute, or more than a minute without one"; head -c 1500 review-stats.txt; exit 1; }
+last=$(tail -1 review-stats.txt | cut -d' ' -f1)
+case "$now" in *[!0-9]*|"") echo "review: device time not read ($now)";; *)
+  echo "review: last stats line $(( (now - last) / 1000 )) s ago"
+  [ $((now - last)) -le 66000 ] || { echo "no stats line for more than a minute while merging"; exit 1; };; esac
 echo "review: stats lines only when traffic changed, else once a minute: OK"
 
 if [ -n "$lan" ]; then
@@ -89,12 +94,22 @@ echo "review: pages open: OK"
 # 5. the VPN permission refused: Home says why (it used to show nothing, the switch just went back off)
 adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false; sleep 3
 adb shell appops set dev.netmerge.android ACTIVATE_VPN deny
-adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true; sleep 4
-if adb shell dumpsys activity activities | grep -q -i "vpndialogs"; then
-  adb shell input keyevent 4; sleep 3
+adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true
+resumed() { adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity|ResumedActivity:" | head -2; }
+for i in $(seq 1 15); do resumed | grep -q -i vpndialogs && break; sleep 1; done
+echo "review: resumed now: $(resumed | tr -d '\r' | tr '\n' ' ' | cut -c1-200)"
+if resumed | grep -q -i vpndialogs; then
+  sleep 1
+  adb shell uiautomator dump /sdcard/review-ui.xml > /dev/null 2>&1; adb shell cat /sdcard/review-ui.xml > review-ui.xml 2>/dev/null
+  # the dialog's Cancel button (button2), else Back
+  b=$(grep -o '<node[^>]*resource-id="android:id/button2"[^>]*>' review-ui.xml | grep -o 'bounds="[^"]*"' | head -1 | tr -c '0-9\n' ' ')
+  if [ -n "$b" ]; then set -- $b; adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); echo "review: Cancel tapped"; else adb shell input keyevent 4; echo "review: Back pressed"; fi
+  for i in $(seq 1 15); do ev | grep -q "ui: VPN permission refused" && break; sleep 1; done
+  echo "review: resumed now: $(resumed | tr -d '\r' | tr '\n' ' ' | cut -c1-200)"
+  sleep 2
   adb shell uiautomator dump /sdcard/review-ui.xml > /dev/null 2>&1; adb shell cat /sdcard/review-ui.xml > review-ui.xml 2>/dev/null
   adb shell appops set dev.netmerge.android ACTIVATE_VPN allow
-  ev | grep -q "ui: VPN permission refused" || { echo "the refused permission was not logged"; ev | grep "ui:" | tail -5; exit 1; }
+  ev | grep -q "ui: VPN permission refused" || { echo "the refused permission was not logged"; ev | grep "ui:" | tail -5; grep -o 'text="[^"]*"' review-ui.xml | head -20; exit 1; }
   grep -q "needs the VPN permission" review-ui.xml || { echo "Home does not say that the VPN permission was refused"; grep -o 'text="[^"]*"' review-ui.xml | head -30; exit 1; }
   echo "review: Home says the VPN permission was refused: OK"
   # a new start clears it
@@ -107,4 +122,11 @@ else
   echo "::warning::review: Android did not show the VPN permission dialog; refused-permission check skipped"
 fi
 adb shell appops set dev.netmerge.android ACTIVATE_VPN allow
+ev > review-log2.txt
+grep -o -E '(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|$)' review-log2.txt | grep -o -E '([0-9]{1,3}\.){3}[0-9]{1,3}' \
+  | grep -v -x -E '10\.111\.0\.(2|53)|1\.1\.1\.1|8\.8\.8\.8|0\.0\.0\.0' | sort | uniq -c > review-v4.txt
+grep -o -i -E '([0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}|[0-9a-f]{1,4}::([0-9a-f]{1,4}(:[0-9a-f]{1,4})*)?|::[0-9a-f]{1,4}' review-log2.txt \
+  | grep -v -i -x -E 'fd6e:6d65:7267::(2|53)?|2606:4700:4700::1111|2001:4860:4860::8888' | sort | uniq -c > review-v6.txt
+if [ -s review-v4.txt ] || [ -s review-v6.txt ]; then echo "addresses in NetMerge's log:"; cat review-v4.txt review-v6.txt | head; exit 1; fi
+echo "review: no addresses in the log of this run ($(wc -l < review-log2.txt) lines): OK"
 echo "review: OK"
