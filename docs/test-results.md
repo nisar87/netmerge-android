@@ -1,6 +1,9 @@
 # Test results
 
-Where NetMerge for Android stands, test by test. As of 13 November 2026, version 0.2.0 beta (the newest release on GitHub).
+Where NetMerge for Android stands, test by test. Real-phone tests as of 13 November 2026 (0.2.0 beta); emulator and
+engine tests as of 25 December 2026 (0.2.0-beta.33, the newest release on GitHub). Features added since 25 December
+(fast download, the widget, the monthly limit, the new settings) have passed the emulator tests below and are being
+watched in diagnostics before the first full release.
 
 | Where | What | Result |
 | --- | --- | --- |
@@ -71,6 +74,20 @@ download, Wi-Fi dropped mid-download (fails on a stall of 5 s or more), mobile d
 the emulator can fake it), apps left out, battery guard, the tile, ad blocking, the speed test, the release build (one
 VPN service only), screenshots. The engine library's 16 KB page alignment is checked on every build.
 
+Added in December: fast download (`ci/fastdownload.sh`: Wi-Fi alone against both networks, file size, both networks
+used, a slow mobile network not holding up the end, no link or file name in the log), the widget (`ci/widget.sh` and
+`WidgetTest`: registered, its button starts and stops merging, every size and state at normal and double font size),
+the review checks (`ci/review.sh`: stats lines thinned while idle, daily limit notice, home network addresses only on
+Wi-Fi, the VPN permission refused, Android's metered state), privacy (`ci/privacy.sh` and `PrivacyTest`: no IP address in
+the log), the Check summary (`CheckSummaryTest`) and the billing month (`MonthlyLimitTest`). Engine tests cover quiet
+connections, load, failure counting, a network coming back, the IPv6 hiding, the DNS retry, 8 KB DNS buffers and resets.
+
+On the emulator, fast download with both networks ran at 148–355 Mbps against 81–168 Mbps on Wi-Fi alone; with mobile
+data held at 8 Mbps it finished in 6.5–13.5 s instead of about 30 s. Both emulator networks share the same host, so a
+phone gains less.
+
+Screenshots for the README come from `.github/workflows/screenshots.yml` (a full-size emulator, light and dark).
+
 ## Bugs the tests found (all fixed)
 
 | Bug | Found by | Fix |
@@ -101,6 +118,14 @@ VPN service only), screenshots. The engine library's 16 KB page alignment is che
 | A much slower network went between a trickle and a full share about every minute: a quiet spell after its second chance left it at the share the chance lent it, and that counted as a success, so the waits between chances started over at 30 s | Diagnostics, 15 December (one phone) | Only seconds in which a network carries data count towards a good spell; an engine test checks the waits keep growing through quiet spells |
 | Each time mobile data came back after a drop, Wi-Fi was cut to a trickle for about 30 s: it was judged "much slower" than mobile's guessed starting speed (1 MB/s), not its measured one | Diagnostics, 16 December (one phone) | Only networks that have shown their speed count as the fastest; an engine test checks a returning network's guess does not trickle the other |
 | A network at about 15% of the fastest one's speed went between "much slower" (a trickle) and a full share every 2 to 4 seconds, 16 times in two minutes | Diagnostics, 23 December (one phone) | A network judged much slower gets its share back only when it reaches 20% of the fastest one's speed; an engine test checks it does not flap |
+
+| Fast, idle Wi-Fi was cut to a trickle next to a download on mobile data: its quiet open connections (push, chat) counted as wanting data and getting none | Network review, 25 December | Only connections receiving data 3 seconds in a row count; an engine test checks the case |
+| Wi-Fi lost for a second came back as a new network and had to learn its speed again | Network review, 25 December | What was learned is kept for 15 minutes; an engine test |
+| A Wi-Fi blip showed IPv6 again for a moment, so apps' new connections went to mobile data alone | Network review, 25 December | IPv6 stays hidden 15 minutes after the last network without it left |
+| Diagnostics reports were never sent while merging: Android counted NetMerge's own VPN as metered | Network review, 25 December | Sent straight over Wi-Fi; the VPN is metered only while mobile data is part of the merge |
+| The log held only about 10 minutes of merging: a 700-byte stats line every 2 s | Network review, 25 December | Stats only when something changed (once a minute otherwise), 1 MB files |
+| A network at 5% of the other's speed got 26% of new connections when both were busy | Tests, 25 December | Load counts for a trickle too; an engine test |
+| IPv6 stayed hidden until the next network change, not 15 minutes | Tests, 25 December | Checked every second while hidden; an engine test |
 
 ## Not tested yet
 

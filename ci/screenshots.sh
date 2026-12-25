@@ -25,7 +25,7 @@ sleep 45
 adb shell settings put global sysui_demo_allowed 1
 dm() { adb shell am broadcast -a com.android.systemui.demo -e command "$@" > /dev/null; }
 dm enter; dm clock -e hhmm 1200; dm battery -e level 100 -e plugged false
-dm network -e wifi show -e level 4; dm network -e mobile show -e datatype 4g -e level 4; dm notifications -e visible false
+dm network -e wifi show -e level 4; dm network -e mobile show -e datatype lte -e level 4; dm notifications -e visible false
 
 pass() { # $1: suffix ("" or "-dark")
   s=$1
@@ -45,11 +45,15 @@ pass() { # $1: suffix ("" or "-dark")
 # the welcome, as on a new install (no extras: those skip it)
 adb shell am force-stop dev.netmerge.android
 adb shell am start -n dev.netmerge.android/.MainActivity > /dev/null; shot welcome 5
+adb shell am force-stop dev.netmerge.android # next start (with extras) counts the widget offer as answered
 pass ""
 # the speed test with its result (runs on the emulator's networks)
 app --ez merge false; sleep 2
 adb shell dumpsys connectivity | grep "ni{" | cut -c1-120
-app --ez speedtest true; sleep 60; shot speed-test-result 1
+adb shell run-as dev.netmerge.android rm -f files/speedtest.json
+app --ez speedtest true
+for i in $(seq 1 150); do adb shell run-as dev.netmerge.android cat files/speedtest.json 2>/dev/null | grep -q '"done"' && break; sleep 1; done
+shot speed-test-result 2
 # a fast download running, with merging on
 app --ez merge true --es tab test; sleep 4
 adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" -n dev.netmerge.android/.ShareDownload > /dev/null
