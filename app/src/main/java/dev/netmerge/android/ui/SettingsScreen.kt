@@ -17,6 +17,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +43,8 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
     val scope = rememberCoroutineScope()
     var onDemand by remember { mutableStateOf(Settings.onDemand(ctx)) }
     var limit by remember { mutableStateOf(Settings.limitMB(ctx)) }
+    var monthly by remember { mutableStateOf(Settings.monthlyGB(ctx)) }
+    var billingDay by remember { mutableStateOf(Settings.billingDay(ctx)) }
     var excluded by remember { mutableStateOf(Excluded.get(ctx).size) }
     var check by remember { mutableStateOf("") }
     var batteryStop by remember { mutableStateOf(Settings.batteryStop(ctx)) }
@@ -84,6 +88,36 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                     for (l in Settings.limits) {
                         FilterChip(selected = limit == l, onClick = { limit = l; Settings.setLimitMB(ctx, l) },
                             label = { Text(if (l == 0) "None" else if (l < 1000) "$l MB" else "${l / 1000} GB") })
+                    }
+                }
+            }
+            HorizontalDivider(color = scheme.outlineVariant)
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.CalendarMonth, null, tint = scheme.primary)
+                    Spacer(Modifier.width(14.dp))
+                    Column {
+                        Text("Monthly limit", style = MaterialTheme.typography.titleSmall)
+                        Text("Mobile data merging may use per billing month; you get a notice at 75% and 90%. " +
+                            "Used this month: ${mbText(live.mobileMonth)}",
+                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (g in Settings.monthlyLimits) {
+                        FilterChip(selected = monthly == g, onClick = { monthly = g; Settings.setMonthlyGB(ctx, g) },
+                            label = { Text(if (g == 0) "None" else "$g GB") })
+                    }
+                }
+                if (monthly > 0) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Plan starts again on day $billingDay of each month", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { billingDay = if (billingDay <= 1) 28 else billingDay - 1; Settings.setBillingDay(ctx, billingDay) },
+                            modifier = Modifier.semantics { contentDescription = "Earlier billing day" }) { Text("−") }
+                        TextButton(onClick = { billingDay = if (billingDay >= 28) 1 else billingDay + 1; Settings.setBillingDay(ctx, billingDay) },
+                            modifier = Modifier.semantics { contentDescription = "Later billing day" }) { Text("+") }
                     }
                 }
             }

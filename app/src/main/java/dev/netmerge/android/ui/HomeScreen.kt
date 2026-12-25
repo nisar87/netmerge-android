@@ -176,7 +176,7 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
             Triple(Icons.Rounded.Speed, "Peak speed", (if (live.running) speedText(live.peak) else "—") to "Mbps · since merging started"),
             Triple(Icons.Rounded.Download, "Downloaded", (if (live.running) mbText(live.sessionBytes) else "—") to "all networks, since merging started"),
             Triple(Icons.Rounded.Schedule, "Running for", (if (live.running) durationText(live.runningSecs) else "—") to "${live.nets.count { it.inMerge }} of 2 networks in use"),
-            Triple(Icons.Rounded.DataUsage, "Mobile data today", mbText(live.mobileToday) to (if (live.overLimit) "daily limit reached" else "used by merging")),
+            Triple(Icons.Rounded.DataUsage, "Mobile data today", mbText(live.mobileToday) to (if (live.overLimit) "${live.overWhich ?: "daily"} limit reached" else "used by merging")),
             Triple(Icons.Rounded.Shield, "Ads blocked today", (if (live.blockOn) "%,d".format(live.blockedToday) else "Off") to "ads & trackers"),
         )
         for (pair in tiles.chunked(2)) {
@@ -190,7 +190,8 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
             color = scheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp))
         for (n in live.nets) {
             NetworkCard(n, live.running, n.name == "mobile" && live.mobileDataOn, live.netHistory[n.name] ?: emptyList(),
-                if (n.name == "wifi") wifiColor else mobileColor)
+                if (n.name == "wifi") wifiColor else mobileColor,
+                kind = if (n.name == "mobile") live.mobileKind else null, signal = if (n.name == "mobile") live.mobileSignal else -1)
             Spacer(Modifier.height(12.dp))
         }
         Spacer(Modifier.height(12.dp))
@@ -281,7 +282,7 @@ private fun Sparkline(points: List<Double>, upPoints: List<Double>, modifier: Mo
 }
 
 @Composable
-private fun NetworkCard(n: NetLive, running: Boolean, onButAsleep: Boolean, history: List<Double>, color: Color) {
+private fun NetworkCard(n: NetLive, running: Boolean, onButAsleep: Boolean, history: List<Double>, color: Color, kind: String? = null, signal: Int = -1) {
     val scheme = MaterialTheme.colorScheme
     val part by animateFloatAsState(n.part.toFloat(), tween(700), label = "part")
     Card(
@@ -293,10 +294,25 @@ private fun NetworkCard(n: NetLive, running: Boolean, onButAsleep: Boolean, hist
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                    Icon(if (n.name == "wifi") Icons.Rounded.Wifi else Icons.Rounded.SignalCellularAlt, null, tint = color, modifier = Modifier.size(20.dp))
+                    val icon = when {
+                        n.name == "wifi" -> Icons.Rounded.Wifi
+                        signal <= 0 && signal != -1 -> Icons.Rounded.SignalCellular0Bar
+                        signal == 1 -> Icons.Rounded.SignalCellular1Bar
+                        signal == 2 -> Icons.Rounded.SignalCellular2Bar
+                        signal == 3 -> Icons.Rounded.SignalCellular3Bar
+                        signal >= 4 -> Icons.Rounded.SignalCellular4Bar
+                        else -> Icons.Rounded.SignalCellularAlt
+                    }
+                    Icon(icon, if (n.name == "mobile" && signal >= 0) "Signal $signal of 4 bars" else null, tint = color, modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(10.dp))
-                Text(if (n.name == "wifi") "Wi-Fi" else "Mobile data", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text(if (n.name == "wifi") "Wi-Fi" else "Mobile data", style = MaterialTheme.typography.titleMedium)
+                    if (n.name == "mobile" && n.connected && (kind != null || signal >= 0)) {
+                        Text(listOfNotNull(kind, if (signal >= 0) "signal $signal/4" else null).joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    }
+                }
                 // grey states in onSurfaceVariant: outline is a border colour, and as text it was hard to read
                 // (light #C3CAD4 or dark #3A414D on the card, well under 3:1)
                 val (label, dot) = when {
@@ -316,6 +332,11 @@ private fun NetworkCard(n: NetLive, running: Boolean, onButAsleep: Boolean, hist
             }
             if (!n.connected && onButAsleep) {
                 Text("Mobile data is on; the phone keeps it asleep while Wi-Fi is used. Merging wakes it.",
+                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+            }
+            if (n.name == "mobile" && running && n.inMerge) {
+                // the phone's top bar shows the main connection's sign (Wi-Fi): owners asked why 4G was missing there
+                Text("Your phone's top bar may not show ${kind ?: "4G"} while Wi-Fi is on: Android shows only its main connection there. The speed below is mobile data in use.",
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             }
             if (running && n.inMerge) {

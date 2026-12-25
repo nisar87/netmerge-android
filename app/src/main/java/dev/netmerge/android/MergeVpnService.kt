@@ -47,6 +47,8 @@ class MergeVpnService : VpnService() {
         }
         if (intent?.hasExtra("roaming") == true) Settings.setRoaming(this, intent.getBooleanExtra("roaming", false))
         if (intent?.hasExtra("limitmb") == true) Settings.setLimitMB(this, intent.getIntExtra("limitmb", 0))
+        if (intent?.hasExtra("monthlygb") == true) Settings.setMonthlyGB(this, intent.getIntExtra("monthlygb", 0))
+        if (intent?.hasExtra("billingday") == true) Settings.setBillingDay(this, intent.getIntExtra("billingday", 1))
         if (intent?.hasExtra("blocking") == true) {
             Blocklists.setOn(this, intent.getBooleanExtra("blocking", true))
             if (active) thread { logged("load the block lists") { Blocklists.apply(this) } }
@@ -370,10 +372,24 @@ class MergeVpnService : VpnService() {
         val wifi = n.usable(DualNetworks.Kind.WIFI)
         val held = n.held(DualNetworks.Kind.MOBILE)
         val limit = Settings.limitMB(this).toLong() * 1_000_000
-        val over = limit > 0 && Usage.mobileToday(this) >= limit
-        if (over != overLimit) event("daily limit for mobile data: ${if (over) "reached" else "not reached"} (${Usage.mobileToday(this) / 1_000_000} of ${limit / 1_000_000} MB)")
-        if (over && !overLimit) Alerts.limitReached(this, Usage.mobileToday(this) / 1_000_000)
-        if (limit == 0L && Usage.mobileToday(this) >= Alerts.DATA_NOTICE_BYTES) Alerts.dataUsed(this, Usage.mobileToday(this) / 1_000_000)
+        val today = Usage.mobileToday(this)
+        val overDay = limit > 0 && today >= limit
+        val monthly = Settings.monthlyGB(this).toLong() * 1_000_000_000
+        val month = if (monthly > 0) Usage.mobileThisMonth(this, Settings.billingDay(this)) else 0L
+        val overMonth = monthly > 0 && month >= monthly
+        val over = overDay || overMonth
+        val which = if (overMonth) "monthly" else "daily"
+        if (over != overLimit) event("$which limit for mobile data: ${if (over) "reached" else "not reached"} " +
+            (if (overMonth) "(${month / 1_000_000} of ${monthly / 1_000_000} MB this month)" else "(${today / 1_000_000} of ${limit / 1_000_000} MB)"))
+        if (over && !overLimit) {
+            if (overMonth) Alerts.monthlyReached(this, monthly / 1_000_000_000) else Alerts.limitReached(this, today / 1_000_000)
+        }
+        if (monthly > 0 && !overMonth) {
+            val pct = (month * 100 / monthly).toInt()
+            if (pct >= 75) Alerts.monthlyWarning(this, if (pct >= 90) 90 else 75, month / 1_000_000, monthly / 1_000_000_000, Usage.periodStart(Settings.billingDay(this)))
+        }
+        if (limit == 0L && monthly == 0L && today >= Alerts.DATA_NOTICE_BYTES) Alerts.dataUsed(this, today / 1_000_000)
+        overWhich = if (over) which else null
         overLimit = over
         onDemand = Settings.onDemand(this)
         if (bytesPerSecond > BUSY) { busyFor++; quietFor = 0 } else if (bytesPerSecond < QUIET) { quietFor++; busyFor = 0 } else { busyFor = 0; quietFor = 0 }
@@ -383,7 +399,7 @@ class MergeVpnService : VpnService() {
         val (want, why) = when {
             !wifi -> true to "no Wi-Fi"
             roamingNow && !Settings.roaming(this) -> false to "roaming"
-            overLimit -> false to "daily limit reached"
+            overLimit -> false to "${overWhich ?: "daily"} limit reached"
             !onDemand -> true to "always"
             held -> (quietFor < 30) to "quiet for a minute"
             else -> (busyFor >= 2) to "busy %.0f KB/s".format(bytesPerSecond / 1024)
@@ -560,6 +576,8 @@ class MergeVpnService : VpnService() {
         @Volatile var onDemand = false
         /** Merging used up today's limit for mobile data (shown on the screen). */
         @Volatile var overLimit = false
+        /** Which limit was reached: "daily" or "monthly" (null when none). */
+        @Volatile var overWhich: String? = null
         private const val BUSY = 1_000_000.0 // bytes per second for 4 s: merging can help, bring mobile data up
         private const val QUIET = 100_000.0 // bytes per second for a minute: nothing to gain, let mobile data go
         @Volatile var running = false
