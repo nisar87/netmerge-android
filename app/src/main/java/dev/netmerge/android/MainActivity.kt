@@ -92,12 +92,12 @@ class MainActivity : ComponentActivity() {
         val link = FastDownload.findLink(text)
         if (link == null) {
             EventLog.add(this, "ui: something without a link was shared to download")
-            android.widget.Toast.makeText(this, "There is no web link to download in what was shared.", android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(this, getString(R.string.main_share_no_link), android.widget.Toast.LENGTH_LONG).show()
             return
         }
         EventLog.add(this, "ui: a link was shared to download")
         tabRequest.value = "test"
-        if (FastDownloads.state.value.running) android.widget.Toast.makeText(this, "A download is already running. Wait for it to finish or cancel it.", android.widget.Toast.LENGTH_LONG).show()
+        if (FastDownloads.state.value.running) android.widget.Toast.makeText(this, getString(R.string.main_download_running), android.widget.Toast.LENGTH_LONG).show()
         else FastDownloads.start(this, link, intent.getBooleanExtra("wifionly", false), intent.getIntExtra("slowmobilekbps", 0))
     }
 
@@ -107,8 +107,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val label: String, val icon: ImageVector) {
-    Home("Home", Icons.Rounded.Home), Test("Speed", Icons.Rounded.Speed), Block("Blocking", Icons.Rounded.Shield), Settings("Settings", Icons.Rounded.Settings)
+private enum class Tab(@androidx.annotation.StringRes val label: Int, val icon: ImageVector) {
+    Home(R.string.tab_home, Icons.Rounded.Home), Test(R.string.tab_speed, Icons.Rounded.Speed),
+    Block(R.string.tab_blocking, Icons.Rounded.Shield), Settings(R.string.tab_settings, Icons.Rounded.Settings)
 }
 
 @Composable
@@ -139,7 +140,7 @@ private fun App(pending: SnapshotStateList<Intent>, tabRequest: MutableState<Str
             delay(30_000)
             if (starting) {
                 EventLog.add(ctx, "ui: merging did not come up within 30 s${MergeVpnService.problem?.let { ": $it" } ?: ""}")
-                notice = MergeVpnService.problem ?: "Merging did not start. Check that Wi-Fi or mobile data is on, then try again."
+                notice = MergeVpnService.problem ?: ctx.getString(R.string.main_notice_no_start)
             }
             starting = false
         }
@@ -151,13 +152,12 @@ private fun App(pending: SnapshotStateList<Intent>, tabRequest: MutableState<Str
     }
     fun launch(extras: Intent?) {
         if (ctx.logged("start the merging service") { ctx.startForegroundService(service(extras)) } != null) starting = true
-        else notice = "NetMerge could not start merging. Please try again."
+        else notice = ctx.getString(R.string.main_notice_service_failed)
     }
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         EventLog.add(ctx, "ui: VPN permission ${if (r.resultCode == android.app.Activity.RESULT_OK) "given" else "refused"}")
         if (r.resultCode == android.app.Activity.RESULT_OK) launch(startExtras)
-        else notice = "NetMerge needs the VPN permission to merge your networks. Tap the switch again and choose OK. " +
-            "If another VPN app is set to always on, turn that off first in Android's VPN settings."
+        else notice = ctx.getString(R.string.main_notice_vpn_refused)
     }
     fun start(extras: Intent?) {
         startExtras = extras
@@ -166,7 +166,7 @@ private fun App(pending: SnapshotStateList<Intent>, tabRequest: MutableState<Str
         EventLog.add(ctx, "ui: merge on asked${if (extras != null) " (from outside)" else ""}${if (ask != null) ", Android asks for the VPN permission" else ""}")
         if (ask != null) {
             if (ctx.logged("ask for the VPN permission") { consent.launch(ask) } == null)
-                notice = "Android did not show the VPN permission. Please try again."
+                notice = ctx.getString(R.string.main_notice_vpn_not_shown)
         } else launch(extras)
     }
     fun stop() {
@@ -216,7 +216,7 @@ private fun App(pending: SnapshotStateList<Intent>, tabRequest: MutableState<Str
                 NavigationBar {
                     for (t in Tab.entries) NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
-                        icon = { Icon(t.icon, null) }, label = { Text(t.label, maxLines = 1, softWrap = false) },
+                        icon = { Icon(t.icon, null) }, label = { Text(androidx.compose.ui.res.stringResource(t.label), maxLines = 1, softWrap = false) },
                     )
                 }
             }

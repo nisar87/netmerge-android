@@ -12,16 +12,17 @@ import java.net.URL
  * NetMerge is on.
  */
 object Blocklists {
-    data class Pack(val id: String, val name: String, val about: String, val urls: List<String>)
+    /** name, about: string resources (shown on the Blocking screen). */
+    data class Pack(val id: String, @androidx.annotation.StringRes val name: Int, @androidx.annotation.StringRes val about: Int, val urls: List<String>)
 
     val packs = listOf(
-        Pack("ads", "Ads & trackers", "A large, well kept list of ad and tracking sites (HaGeZi Light, about 90,000 sites).",
+        Pack("ads", R.string.blocking_pack_ads, R.string.blocking_pack_ads_about,
             listOf("https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/light-onlydomains.txt",
                 "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt")),
-        Pack("pro", "Stronger: more trackers and annoyances", "A bigger list (HaGeZi Pro, about 220,000 sites). May break a few sites; allow them from Recent blocks.",
+        Pack("pro", R.string.blocking_pack_pro, R.string.blocking_pack_pro_about,
             listOf("https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/pro-onlydomains.txt",
                 "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt")),
-        Pack("malware", "Malware & phishing", "Sites used for malware, phishing and scams (HaGeZi Threat Intelligence Mini).",
+        Pack("malware", R.string.blocking_pack_malware, R.string.blocking_pack_malware_about,
             listOf("https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/tif.mini-onlydomains.txt",
                 "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt")),
     )

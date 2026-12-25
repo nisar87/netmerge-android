@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
+import dev.netmerge.android.R
 
 /** Shown once, at the first start: what NetMerge does and what Android will ask. */
 @Composable
@@ -28,16 +30,12 @@ fun WelcomeScreen(onDone: () -> Unit) {
             Icon(Icons.Rounded.CallMerge, null, tint = scheme.onPrimary, modifier = Modifier.size(40.dp))
         }
         Spacer(Modifier.height(24.dp))
-        Text("Wi-Fi and mobile data,\ntogether", style = MaterialTheme.typography.headlineMedium)
+        Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(24.dp))
-        Point(Icons.Rounded.Speed, "Faster downloads",
-            "Each new connection goes out on Wi-Fi or mobile data, more of them on the faster one.")
-        Point(Icons.Rounded.Shield, "Fewer ads and trackers",
-            "Ad, tracker and scam sites are blocked for every app while NetMerge is on.")
-        Point(Icons.Rounded.DataUsage, "You stay in control",
-            "See what each network carries, set a daily limit for mobile data, leave apps out.")
-        Point(Icons.Rounded.VpnKey, "Android will ask once",
-            "NetMerge works as a VPN on your phone. Your traffic goes straight out on your own networks, never through us.")
+        Point(Icons.Rounded.Speed, stringResource(R.string.welcome_faster), stringResource(R.string.welcome_faster_detail))
+        Point(Icons.Rounded.Shield, stringResource(R.string.welcome_ads), stringResource(R.string.welcome_ads_detail))
+        Point(Icons.Rounded.DataUsage, stringResource(R.string.welcome_control), stringResource(R.string.welcome_control_detail))
+        Point(Icons.Rounded.VpnKey, stringResource(R.string.welcome_vpn), stringResource(R.string.welcome_vpn_detail))
         val ctx = androidx.compose.ui.platform.LocalContext.current
         var diag by remember { mutableStateOf(dev.netmerge.android.Diagnostics.enabled(ctx)) }
         Row(
@@ -49,14 +47,14 @@ fun WelcomeScreen(onDone: () -> Unit) {
             Checkbox(checked = diag, onCheckedChange = { diag = it; dev.netmerge.android.Diagnostics.setEnabled(ctx, it) })
             Spacer(Modifier.width(4.dp))
             Column {
-                Text("Send diagnostics to help fix bugs", style = MaterialTheme.typography.titleSmall)
-                Text("NetMerge's own log, settings, phone model and crashes, on Wi-Fi. Never the sites or apps you use. You can turn it off in Settings.",
+                Text(stringResource(R.string.welcome_diagnostics), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.welcome_diagnostics_detail),
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.height(20.dp))
         Button(onClick = onDone, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
-            Text("Get started", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.welcome_start), style = MaterialTheme.typography.titleMedium)
         }
     }
 }

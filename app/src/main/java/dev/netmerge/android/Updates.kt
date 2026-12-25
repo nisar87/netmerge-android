@@ -89,7 +89,7 @@ object UpdateState {
 
     /** Checks and updates what the screens show; writes files/updates.json for test scripts. Background thread. */
     fun run(ctx: Context) {
-        status.value = "Checking…"
+        status.value = ctx.getString(R.string.update_checking)
         val r = Updates.check(ctx)
         EventLog.add(ctx, "updates: " + when (r) {
             is Updates.Result.Newer -> "version ${r.release.name} (code ${r.release.code}) is available"
@@ -97,9 +97,9 @@ object UpdateState {
             is Updates.Result.Failed -> "check failed: ${r.why.take(150)}"
         })
         when (r) {
-            is Updates.Result.Newer -> { newer.value = r.release; status.value = "Version ${r.release.name} is ready: tap to download" }
-            Updates.Result.UpToDate -> { newer.value = null; status.value = "You have the newest version" }
-            is Updates.Result.Failed -> status.value = "Could not check: ${r.why.take(60)}"
+            is Updates.Result.Newer -> { newer.value = r.release; status.value = ctx.getString(R.string.update_ready, r.release.name) }
+            Updates.Result.UpToDate -> { newer.value = null; status.value = ctx.getString(R.string.update_up_to_date) }
+            is Updates.Result.Failed -> status.value = ctx.getString(R.string.update_failed, r.why.take(60))
         }
         runCatching {
             java.io.File(ctx.filesDir, "updates.json").writeText(

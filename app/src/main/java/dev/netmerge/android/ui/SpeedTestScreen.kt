@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import dev.netmerge.android.R
 import androidx.compose.ui.unit.dp
 import dev.netmerge.android.DualNetworks
 import dev.netmerge.android.SpeedTest
@@ -92,6 +94,62 @@ suspend fun runSpeedTest(ctx: Context) = withContext(Dispatchers.IO) {
     }
 }
 
+/*
+ * SpeedTest keeps its phases, labels and errors in English: they are written to files/speedtest.json and NetMerge's
+ * log, which test scripts read ("label":"Mobile data"). The screen shows them in the phone's language with these.
+ */
+
+/** A network's (or "Both together") label as the screen shows it. */
+@Composable
+fun speedLabelText(label: String): String = when (label) {
+    "Wi-Fi" -> stringResource(R.string.net_wifi)
+    "Mobile data" -> stringResource(R.string.net_mobile)
+    "Both together" -> stringResource(R.string.speed_both)
+    else -> label
+}
+
+/** A phase of the test (SpeedTest.State.phase) as the screen shows it. */
+@Composable
+fun speedPhaseText(phase: String): String {
+    val waking = Regex("""Waking mobile data… up to (-?\d+) s""").matchEntire(phase)
+    val step = Regex("""(.+): (download|upload)""").matchEntire(phase)
+    return when {
+        waking != null -> stringResource(R.string.speed_phase_waking_left, waking.groupValues[1].toInt())
+        step != null -> stringResource(if (step.groupValues[2] == "download") R.string.speed_phase_download else R.string.speed_phase_upload,
+            speedLabelText(step.groupValues[1]))
+        else -> speedPhaseFixed(phase)
+    }
+}
+
+@Composable
+private fun speedPhaseFixed(phase: String): String {
+    return when (phase) {
+        "Finding Wi-Fi and mobile data" -> stringResource(R.string.speed_phase_finding)
+        "No network to test" -> stringResource(R.string.speed_phase_no_network)
+        "Waking mobile data" -> stringResource(R.string.speed_phase_waking)
+        "Done" -> stringResource(R.string.speed_phase_done)
+        "Stopped before a network finished" -> stringResource(R.string.speed_phase_stopped_none)
+        "Stopped: results for the networks that finished" -> stringResource(R.string.speed_phase_stopped_some)
+        else -> phase
+    }
+}
+
+/** A result row's error (SpeedTest.Row.error) as the screen shows it; technical details (an error's name) stay. */
+@Composable
+private fun speedErrorText(e: String): String {
+    if (e == "did not come up: is it on?") return stringResource(R.string.speed_error_mobile_not_up)
+    val m = Regex("""(download|upload) failed: (.*)""", RegexOption.DOT_MATCHES_ALL).matchEntire(e)
+    if (m == null) return e
+    val w = m.groupValues[2]
+    val code = Regex("""server answered (\d+)""").matchEntire(w)?.groupValues?.get(1)?.toIntOrNull()
+    val why = when {
+        w == "too slow to measure" -> stringResource(R.string.speed_error_too_slow)
+        code != null -> stringResource(R.string.speed_error_server_code, code)
+        else -> w
+    }
+    return stringResource(if (m.groupValues[1] == "download") R.string.speed_error_download_failed else R.string.speed_error_upload_failed, why)
+}
+
 @Composable
 fun SpeedTestScreen(merging: Boolean) {
     val ctx = LocalContext.current
@@ -100,10 +158,9 @@ fun SpeedTestScreen(merging: Boolean) {
     val s by SpeedTestRun.state
     val max by SpeedTestRun.max
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("Speed test", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth())
+        Text(stringResource(R.string.speed_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.fillMaxWidth())
         Text(
-            "Tests Wi-Fi alone, mobile data alone, then both together, with ${SpeedTest.CONNS} connections at once: " +
-                "enough to show the full merged speed. About a minute.",
+            stringResource(R.string.speed_intro, SpeedTest.CONNS),
             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth(),
         )
         // a download running or just done is shown first (a shared link opens this tab); otherwise at the end
@@ -118,26 +175,30 @@ fun SpeedTestScreen(merging: Boolean) {
             segments = if (s.running || s.rows.isNotEmpty()) listOf(Segment(1f, color)) else emptyList(),
             needle = scheme.onSurface, modifier = Modifier.fillMaxWidth(0.9f),
             eyebrow = when {
-                s.running && s.upload -> "UPLOAD"
-                s.running -> "DOWNLOAD"
-                s.rows.isNotEmpty() -> when (s.rows.last().label) { "Both together" -> "MERGED"; "Mobile data" -> "MOBILE"; else -> "WI-FI" }
-                else -> "READY"
+                s.running && s.upload -> stringResource(R.string.speed_eyebrow_upload)
+                s.running -> stringResource(R.string.speed_eyebrow_download)
+                s.rows.isNotEmpty() -> when (s.rows.last().label) {
+                    "Both together" -> stringResource(R.string.speed_eyebrow_merged)
+                    "Mobile data" -> stringResource(R.string.speed_eyebrow_mobile)
+                    else -> stringResource(R.string.speed_eyebrow_wifi)
+                }
+                else -> stringResource(R.string.speed_eyebrow_ready)
             },
-            unit = if (s.running && s.upload) "Mbps up" else "Mbps down",
+            unit = stringResource(if (s.running && s.upload) R.string.dial_unit_up else R.string.dial_unit_down),
         )
         Spacer(Modifier.height(4.dp))
         if (s.running) {
-            Text(s.phase, style = MaterialTheme.typography.titleSmall)
+            Text(speedPhaseText(s.phase), style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)), drawStopIndicator = {})
             Spacer(Modifier.height(12.dp))
-            OutlinedButton(onClick = { SpeedTest.cancel() }) { Text("Stop") }
+            OutlinedButton(onClick = { SpeedTest.cancel() }) { Text(stringResource(R.string.speed_stop)) }
         } else {
-            if (s.phase.isNotEmpty() && !s.done) Text(s.phase, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            if (s.phase.isNotEmpty() && !s.done) Text(speedPhaseText(s.phase), style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             Button(onClick = { scope.launch { runSpeedTest(ctx) } }, modifier = Modifier.heightIn(min = 52.dp).fillMaxWidth(0.85f)) {
                 Icon(Icons.Rounded.Speed, null); Spacer(Modifier.width(8.dp))
-                Text(if (s.rows.isEmpty()) "Start test" else "Test again", style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
+                Text(stringResource(if (s.rows.isEmpty()) R.string.speed_start else R.string.speed_again), style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
             }
         }
         if (s.rows.isNotEmpty()) {
@@ -153,19 +214,19 @@ fun SpeedTestScreen(merging: Boolean) {
                         HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(vertical = 10.dp))
                         val gain = (both.down / best - 1) * 100
                         Text(
-                            if (gain >= 5) "Merging adds about %.0f%% to your faster network's download.".format(gain)
-                            else "Merging adds little now: one network is much slower than the other, or both share one line.",
+                            if (gain >= 5) stringResource(R.string.speed_gain, "%.0f".format(gain))
+                            else stringResource(R.string.speed_gain_little),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    if (s.mobileMB > 0) Text("This test used %.0f MB of mobile data.".format(s.mobileMB),
+                    if (s.mobileMB > 0) Text(stringResource(R.string.speed_mobile_used, "%.0f".format(s.mobileMB)),
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                 }
             }
         }
         if (merging) {
             Spacer(Modifier.height(12.dp))
-            Text("Merging is on: apps using the internet now share the networks with the test and lower its numbers.",
+            Text(stringResource(R.string.speed_merging_on_note),
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
         }
         if (!downloadFirst) { Spacer(Modifier.height(20.dp)); FastDownloadCard() }
@@ -183,8 +244,8 @@ private fun ResultRow(r: SpeedTest.Row, top: Double) {
                 null, tint = scheme.primary, modifier = Modifier.size(20.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Text(r.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            if (r.error != null) Text(r.error, style = MaterialTheme.typography.bodySmall, color = scheme.error)
+            Text(speedLabelText(r.label), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            if (r.error != null) Text(speedErrorText(r.error), style = MaterialTheme.typography.bodySmall, color = scheme.error)
         }
         Bar(Icons.Rounded.ArrowDownward, r.down, top, scheme.primary)
         Bar(Icons.Rounded.ArrowUpward, r.up, top, Brand.Amber)
@@ -201,6 +262,6 @@ private fun Bar(icon: androidx.compose.ui.graphics.vector.ImageVector, v: Double
             Box(Modifier.fillMaxHeight().fillMaxWidth((v / top).toFloat().coerceIn(0f, 1f)).clip(RoundedCornerShape(5.dp)).background(color))
         }
         Spacer(Modifier.width(10.dp))
-        Text("${speedText(v)} Mbps", style = MaterialTheme.typography.bodyMedium.merge(Numbers), modifier = Modifier.widthIn(min = 84.dp))
+        Text(stringResource(R.string.unit_mbps, speedText(v)), style = MaterialTheme.typography.bodyMedium.merge(Numbers), modifier = Modifier.widthIn(min = 84.dp))
     }
 }

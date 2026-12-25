@@ -21,11 +21,12 @@ object FastDownloads {
     /** Starts a fast download of [url] (one at a time). Returns false when one is already running. */
     fun start(ctx: Context, url: String, wifiOnly: Boolean = false, slowMobileKbps: Int = 0): Boolean {
         if (state.value.running) return false
-        state.value = FastDownload.State(running = true, phase = "Starting")
+        state.value = FastDownload.State(running = true, phase = ctx.getString(R.string.download_phase_starting))
         val i = Intent(ctx, DownloadService::class.java).putExtra(DownloadService.EXTRA_URL, url)
             .putExtra(DownloadService.EXTRA_WIFI_ONLY, wifiOnly).putExtra(DownloadService.EXTRA_SLOW_MOBILE, slowMobileKbps)
         if (ctx.logged("start the download service") { ctx.startForegroundService(i) } == null) {
-            state.value = FastDownload.State(finished = true, error = "NetMerge could not start the download", phase = "Could not start")
+            state.value = FastDownload.State(finished = true, error = ctx.getString(R.string.download_error_start),
+                phase = ctx.getString(R.string.download_phase_could_not_start))
             return false
         }
         return true
@@ -71,7 +72,7 @@ class DownloadService : Service() {
             return START_NOT_STICKY
         }
         // a start must go to the foreground at once, even when it is turned away
-        goForeground(progress("Starting", -1, ""))
+        goForeground(progress(getString(R.string.download_phase_starting), -1, ""))
         val url = intent?.getStringExtra(EXTRA_URL)
         if (url == null || job != null) {
             if (job == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
@@ -86,7 +87,8 @@ class DownloadService : Service() {
                 j.run { s -> FastDownloads.state.value = s; show(s) }
             } catch (e: Throwable) {
                 EventLog.error(this, "fast download", e)
-                FastDownload.State(finished = true, error = "Failed (${e.javaClass.simpleName})", phase = "Failed")
+                FastDownload.State(finished = true, error = getString(R.string.download_failed_kind, e.javaClass.simpleName),
+                    phase = getString(R.string.download_phase_failed))
             }
             FastDownloads.state.value = end
             writeResult(end)
@@ -138,8 +140,8 @@ class DownloadService : Service() {
     }
 
     private fun channels(nm: NotificationManager) {
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Downloads in progress", NotificationManager.IMPORTANCE_LOW))
-        nm.createNotificationChannel(NotificationChannel(CHANNEL_DONE, "Finished downloads", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.download_channel_progress), NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_DONE, getString(R.string.download_channel_done), NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     private fun progress(title: String, percent: Int, text: String): Notification {
@@ -155,7 +157,7 @@ class DownloadService : Service() {
             .setSmallIcon(R.drawable.ic_merge)
             .setContentIntent(open)
             .setProgress(100, percent.coerceAtLeast(0), percent < 0)
-            .addAction(Notification.Action.Builder(null, "Cancel", cancel).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.download_cancel), cancel).build())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -168,7 +170,7 @@ class DownloadService : Service() {
         if (now - lastShown < 1000) return
         lastShown = now
         val title = if (s.name.isNotEmpty()) s.name else s.phase
-        val text = if (s.done > 0 || s.size > 0) statusLine(s) else s.phase
+        val text = if (s.done > 0 || s.size > 0) statusLine(this, s) else s.phase
         logged("update the download notification") { getSystemService(NotificationManager::class.java).notify(ID, progress(title, s.percent, text)) }
     }
 
@@ -177,9 +179,9 @@ class DownloadService : Service() {
             val nm = getSystemService(NotificationManager::class.java)
             channels(nm)
             if (!s.ok) {
-                if (s.error == "Cancelled") { nm.cancel(DONE_ID); return@logged }
+                if (s.cancelled) { nm.cancel(DONE_ID); return@logged }
                 nm.notify(DONE_ID, Notification.Builder(this, CHANNEL_DONE)
-                    .setContentTitle("Download failed")
+                    .setContentTitle(getString(R.string.download_failed_title))
                     .setContentText(s.error ?: "")
                     .setSmallIcon(R.drawable.ic_merge)
                     .setContentIntent(PendingIntent.getActivity(this, 32, Intent(this, MainActivity::class.java).putExtra("tab", "test")
@@ -192,10 +194,10 @@ class DownloadService : Service() {
                 .putExtra(MainActivity.EXTRA_OPEN_DOWNLOAD, s.uri.toString()).putExtra(MainActivity.EXTRA_OPEN_MIME, s.mime)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val total = s.wifiBytes + s.mobileBytes
-            val text = "%s in %.0f s, %.1f Mbps".format(sizeText(s.size.coerceAtLeast(s.done)), s.secs, s.mbps) +
-                (if (total > 0 && s.mobileBytes > 0) " · Wi-Fi ${s.wifiBytes * 100 / total}% · Mobile ${s.mobileBytes * 100 / total}%" else "")
+            val text = resultLine(this, s) +
+                (if (total > 0 && s.mobileBytes > 0) " · " + getString(R.string.share_wifi_mobile, s.wifiBytes * 100 / total, s.mobileBytes * 100 / total) else "")
             nm.notify(DONE_ID, Notification.Builder(this, CHANNEL_DONE)
-                .setContentTitle("Downloaded ${s.name}")
+                .setContentTitle(getString(R.string.download_done, s.name))
                 .setContentText(text)
                 .setSmallIcon(R.drawable.ic_merge)
                 .setContentIntent(open)
@@ -224,22 +226,26 @@ class DownloadService : Service() {
         private const val ID = 20
         private const val DONE_ID = 21
 
-        fun sizeText(b: Long): String = when {
+        fun sizeText(c: Context, b: Long): String = when {
             b < 0 -> "?"
-            b >= 1_000_000_000 -> "%.2f GB".format(b / 1e9)
-            b >= 1_000_000 -> "%.1f MB".format(b / 1e6)
-            else -> "%.0f KB".format(b / 1e3)
+            b >= 1_000_000_000 -> c.getString(R.string.unit_gb, "%.2f".format(b / 1e9))
+            b >= 1_000_000 -> c.getString(R.string.unit_mb, "%.1f".format(b / 1e6))
+            else -> c.getString(R.string.unit_kb, "%.0f".format(b / 1e3))
         }
 
         /** "45% · 38.2 Mbps · Wi-Fi 70% · Mobile 30%" */
-        fun statusLine(s: FastDownload.State): String {
+        fun statusLine(c: Context, s: FastDownload.State): String {
             val total = s.wifiBytes + s.mobileBytes
             return listOfNotNull(
-                if (s.percent >= 0) "${s.percent}%" else sizeText(s.done),
-                "%.1f Mbps".format(s.mbps),
-                if (total > 0) "Wi-Fi ${s.wifiBytes * 100 / total}%" else null,
-                if (total > 0) "Mobile ${s.mobileBytes * 100 / total}%" else null,
+                if (s.percent >= 0) c.getString(R.string.percent, s.percent) else sizeText(c, s.done),
+                c.getString(R.string.unit_mbps, "%.1f".format(s.mbps)),
+                if (total > 0) c.getString(R.string.share_wifi, s.wifiBytes * 100 / total) else null,
+                if (total > 0) c.getString(R.string.share_mobile, s.mobileBytes * 100 / total) else null,
             ).joinToString(" · ")
         }
+
+        /** "1.20 GB in 35 s, 274.3 Mbps" */
+        fun resultLine(c: Context, s: FastDownload.State): String =
+            c.getString(R.string.download_result, sizeText(c, s.size.coerceAtLeast(s.done)), "%.0f".format(s.secs), "%.1f".format(s.mbps))
     }
 }

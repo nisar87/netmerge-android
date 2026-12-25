@@ -180,10 +180,10 @@ class LiveReader(private val ctx: Context) {
     }
 }
 
-fun mbText(b: Long): String = when {
-    b < 1_000_000 -> "%.0f KB".format(b / 1e3)
-    b < 1_000_000_000 -> "%.0f MB".format(b / 1e6)
-    else -> "%.2f GB".format(b / 1e9)
+fun mbText(ctx: Context, b: Long): String = when {
+    b < 1_000_000 -> ctx.getString(dev.netmerge.android.R.string.unit_kb, "%.0f".format(b / 1e3))
+    b < 1_000_000_000 -> ctx.getString(dev.netmerge.android.R.string.unit_mb, "%.0f".format(b / 1e6))
+    else -> ctx.getString(dev.netmerge.android.R.string.unit_gb, "%.2f".format(b / 1e9))
 }
 
 fun speedText(mbps: Double): String = if (mbps < 10) "%.1f".format(mbps) else "%.0f".format(mbps)

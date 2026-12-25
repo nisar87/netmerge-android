@@ -21,22 +21,25 @@ object Alerts {
 
     private fun p(c: Context) = c.getSharedPreferences("alerts", Context.MODE_PRIVATE)
 
-    private fun show(c: Context, id: Int, title: String, text: String, tab: String) {
+    /** title: a string resource with its arguments (also logged, in English: "alert: <title>"); text: shown below it. */
+    private fun show(c: Context, id: Int, title: Int, titleArgs: Array<Any>, text: String, tab: String) {
         c.logged("show a notification") {
+            val shown = c.getString(title, *titleArgs)
             val nm = c.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Updates and mobile data", NotificationManager.IMPORTANCE_DEFAULT))
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, c.getString(R.string.alert_channel), NotificationManager.IMPORTANCE_DEFAULT))
             val open = PendingIntent.getActivity(c, 100 + id,
                 Intent(c, MainActivity::class.java).putExtra("tab", tab).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             nm.notify(id, Notification.Builder(c, CHANNEL)
-                .setContentTitle(title)
+                .setContentTitle(shown)
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setSmallIcon(R.drawable.ic_merge)
                 .setContentIntent(open)
                 .setAutoCancel(true)
                 .build())
-            EventLog.add(c, "alert: $title")
+            // in English whatever the phone's language: test scripts look for "alert: Daily mobile data limit reached"
+            EventLog.add(c, "alert: " + c.english().getString(title, *titleArgs))
         }
     }
 
@@ -44,21 +47,19 @@ object Alerts {
     fun update(c: Context, r: Updates.Release) {
         if (p(c).getString("update", null) == r.name) return
         p(c).edit().putString("update", r.name).apply()
-        show(c, UPDATE, "NetMerge ${r.name} is available", "Tap to open NetMerge and download it. Your settings are kept.", "home")
+        show(c, UPDATE, R.string.alert_update_title, arrayOf<Any>(r.name), c.getString(R.string.alert_update_text), "home")
     }
 
     /** Merging used up the daily limit: once a day. */
     fun limitReached(c: Context, mb: Long) {
         if (!onceToday(c, "limit")) return
-        show(c, DATA, "Daily mobile data limit reached",
-            "Merging used $mb MB of mobile data today and now uses Wi-Fi only until midnight. You can change the limit in Settings.", "settings")
+        show(c, DATA, R.string.alert_daily_limit_title, arrayOf<Any>(), c.getString(R.string.alert_daily_limit_text, mb), "settings")
     }
 
     /** Merging used up the monthly limit: once a day while it lasts. */
     fun monthlyReached(c: Context, gb: Long) {
         if (!onceToday(c, "monthly")) return
-        show(c, DATA, "Monthly mobile data limit reached",
-            "Merging used the $gb GB you allowed this month and now uses Wi-Fi only until your billing day. You can change the limit in Settings.", "settings")
+        show(c, DATA, R.string.alert_monthly_limit_title, arrayOf<Any>(), c.getString(R.string.alert_monthly_limit_text, gb), "settings")
     }
 
     /** 75% and 90% of the monthly limit: each once per billing month. */
@@ -67,15 +68,14 @@ object Alerts {
         if (p(c).getString(key, null) == period) return
         p(c).edit().putString(key, period).apply()
         if (pct == 90) p(c).edit().putString("warn75", period).apply() // no 75% notice after the 90% one
-        show(c, DATA, "$pct% of your monthly mobile data limit used",
-            "Merging used ${"%.1f".format(usedMB / 1000.0)} of $gb GB this month. At the limit it uses Wi-Fi only until your billing day.", "settings")
+        show(c, DATA, R.string.alert_monthly_warning_title, arrayOf<Any>(pct),
+            c.getString(R.string.alert_monthly_warning_text, "%.1f".format(usedMB / 1000.0), gb), "settings")
     }
 
     /** No daily limit and merging used a lot of mobile data today: once a day. */
     fun dataUsed(c: Context, mb: Long) {
         if (!onceToday(c, "data")) return
-        show(c, DATA, "Merging used $mb MB of mobile data today",
-            "NetMerge sends part of your traffic over mobile data. To cap it, set a daily limit in Settings.", "settings")
+        show(c, DATA, R.string.alert_data_used_title, arrayOf<Any>(mb), c.getString(R.string.alert_data_used_text), "settings")
     }
 
     private fun onceToday(c: Context, what: String): Boolean {

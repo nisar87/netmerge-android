@@ -45,8 +45,8 @@ class MergeTileService : TileService() {
     private fun show() {
         val t = qsTile ?: return
         t.state = if (MergeVpnService.running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        t.label = "NetMerge"
-        if (Build.VERSION.SDK_INT >= 29) t.subtitle = if (MergeVpnService.running) "Merging" else "Off"
+        t.label = getString(R.string.app_name)
+        if (Build.VERSION.SDK_INT >= 29) t.subtitle = getString(if (MergeVpnService.running) R.string.tile_on else R.string.tile_off)
         t.updateTile()
     }
 

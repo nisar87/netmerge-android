@@ -23,6 +23,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.res.stringResource
+import dev.netmerge.android.R
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
@@ -86,7 +88,7 @@ fun Gauge(mbps: Double, max: Double, caption: String, color: Color, modifier: Mo
         }
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(speedText(mbps), style = MaterialTheme.typography.displayMedium.merge(Numbers))
-            Text("Mbps · $caption", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+            Text(stringResource(R.string.gauge_caption, caption), style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
         }
     }
 }
@@ -102,7 +104,7 @@ data class Segment(val part: Float, val color: Color)
  * numbers grew while the dial did not, and they overlapped the ring (seen on a Galaxy S25 Ultra).
  */
 @Composable
-fun DialGauge(mbps: Double?, max: Double, segments: List<Segment>, needle: Color, modifier: Modifier = Modifier, eyebrow: String = "COMBINED", unit: String = "Mbps down",
+fun DialGauge(mbps: Double?, max: Double, segments: List<Segment>, needle: Color, modifier: Modifier = Modifier, eyebrow: String = stringResource(R.string.dial_eyebrow_combined), unit: String = stringResource(R.string.dial_unit_down),
               description: String? = null) {
     val scheme = MaterialTheme.colorScheme
     val v by animateFloatAsState(((mbps ?: 0.0) / max).coerceIn(0.0, 1.0).toFloat(), tween(600), label = "dial")
@@ -111,7 +113,8 @@ fun DialGauge(mbps: Double?, max: Double, segments: List<Segment>, needle: Color
     val disc = scheme.surfaceContainerHigh
     val track = scheme.surfaceContainerHighest
     // one item for TalkBack ("Combined 12.3 Mbps down"), not the eyebrow, number and unit one by one
-    val said = description ?: "${eyebrow.lowercase().replaceFirstChar { it.uppercase() }} ${if (mbps == null) "no reading" else speedText(mbps)} $unit"
+    val said = description ?: stringResource(R.string.dial_said, eyebrow.lowercase().replaceFirstChar { it.uppercase() },
+        if (mbps == null) stringResource(R.string.dial_no_reading) else speedText(mbps), unit)
     BoxWithConstraints(modifier.aspectRatio(1f).clearAndSetSemantics { contentDescription = said }, contentAlignment = Alignment.Center) {
         // sizes as parts of the dial's width; inside, 1 sp = 1 dp whatever the phone's font size
         val w = minOf(maxWidth, maxHeight).value

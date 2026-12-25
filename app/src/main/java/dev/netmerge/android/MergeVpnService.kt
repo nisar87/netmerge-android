@@ -115,7 +115,7 @@ class MergeVpnService : VpnService() {
         val resumeAt = resumeLevel(this)
         if (batteryPaused) {
             if (stopAt == 0 || level >= resumeAt) resumeAfterBattery(level)
-            else showStatus("Battery $level%. Merging starts again at $resumeAt%.")
+            else showStatus(getString(R.string.merge_status_paused, level, resumeAt))
             return
         }
         if (stopAt == 0) { armed = null; return }
@@ -136,7 +136,7 @@ class MergeVpnService : VpnService() {
         MergeTileService.update(this)
         MergeWidget.update(this)
         event("paused: battery $level%, starts again at $resumeAt%")
-        showStatus("Battery $level%. Merging starts again at $resumeAt%.")
+        showStatus(getString(R.string.merge_status_paused, level, resumeAt))
     }
 
     private fun resumeAfterBattery(level: Int) {
@@ -144,7 +144,7 @@ class MergeVpnService : VpnService() {
         armed = true
         retried = false
         event("resumed: battery $level%")
-        showStatus("Starting…")
+        showStatus(getString(R.string.merge_status_starting))
         val gen = ++generation
         MergeWidget.update(this)
         thread(name = "merge-start") { safeStart(gen) }
@@ -153,17 +153,17 @@ class MergeVpnService : VpnService() {
     /** The notification while merging: what it does right now, a tap opens the app, Stop stops. */
     private fun notification(text: String): Notification {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("merge", "Merging", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel("merge", getString(R.string.merge_channel), NotificationManager.IMPORTANCE_LOW))
         val open = android.app.PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             android.app.PendingIntent.FLAG_IMMUTABLE)
         val stop = android.app.PendingIntent.getService(this, 1, Intent(this, MergeVpnService::class.java).setAction(ACTION_STOP),
             android.app.PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "merge")
-            .setContentTitle(if (batteryPaused) "NetMerge paused to save battery" else "NetMerge is merging")
+            .setContentTitle(getString(if (batteryPaused) R.string.merge_notification_paused else R.string.merge_notification_on))
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_merge)
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.merge_stop), stop).build())
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -182,7 +182,7 @@ class MergeVpnService : VpnService() {
     /** A merging VPN must run in the foreground (with its notification), or the phone throttles it when the
      *  screen is off. Seen on a Galaxy S26 Ultra: a merged download dropped from about 85 to 26 Mbps. */
     private fun goForeground() {
-        val n = notification("Starting…")
+        val n = notification(getString(R.string.merge_status_starting))
         try {
             if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
             else startForeground(1, n)
@@ -199,7 +199,7 @@ class MergeVpnService : VpnService() {
             // Throwable: a phone whose processor type has no engine library throws UnsatisfiedLinkError (an Error),
             // which ended the start thread silently (seen on a Galaxy A10 with 32-bit Android before armeabi-v7a)
             if (e is VirtualMachineError) throw e
-            if (e is LinkageError) problem = "NetMerge does not support this phone's processor type yet (${Build.SUPPORTED_ABIS.firstOrNull()})."
+            if (e is LinkageError) problem = getString(R.string.merge_problem_abi, Build.SUPPORTED_ABIS.firstOrNull() ?: "?")
             Log.e(TAG, "ENGINE start failed", e)
             event("start failed: $e")
             EventLog.error(this, "start merging", e)
@@ -346,7 +346,7 @@ class MergeVpnService : VpnService() {
                 if (tick++ % 2 == 0) {
                     val total = all.sumOf { it.getLong("rx") + it.getLong("tx") }.toDouble()
                     val parts = all.filter { total > 0 }.joinToString(" · ") {
-                        (if (it.getString("name") == "wifi") "Wi-Fi " else "Mobile ") + "${((it.getLong("rx") + it.getLong("tx")) * 100 / total).toInt()}%"
+                        getString(if (it.getString("name") == "wifi") R.string.share_wifi else R.string.share_mobile, ((it.getLong("rx") + it.getLong("tx")) * 100 / total).toInt())
                     }
                     val mbps = rate * 8 / 1e6
                     val wifiPart = all.firstOrNull { it.getString("name") == "wifi" }
@@ -354,9 +354,9 @@ class MergeVpnService : VpnService() {
                     MergeWidget.setNumbers(rate, wifiPct, if (wifiPct >= 0) 100 - wifiPct else -1)
                     MergeWidget.update(this) // at most every ~6 s, only while the screen is on and a widget is there
                     showStatus(listOfNotNull(
-                        if (mbps >= 0.1) "%.1f Mbps".format(mbps) else "Idle",
+                        if (mbps >= 0.1) getString(R.string.unit_mbps, "%.1f".format(mbps)) else getString(R.string.merge_status_idle),
                         parts.ifEmpty { null },
-                        if (Blocklists.on(this)) "${Usage.blockedToday(this)} ads blocked today" else null,
+                        if (Blocklists.on(this)) Usage.blockedToday(this).let { b -> resources.getQuantityString(R.plurals.merge_status_blocked, b.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), b) } else null,
                     ).joinToString(" · "))
                 }
                 } catch (e: Throwable) {
@@ -482,7 +482,7 @@ class MergeVpnService : VpnService() {
             event("start: given up${if (stopped) " (stop asked)" else " after the second try"}")
             active = false
             unwatchBattery()
-            if (!stopped) problem = "NetMerge could not start. Check that Wi-Fi or mobile data is on, then try again."
+            if (!stopped) problem = getString(R.string.merge_problem_no_start)
             stopForeground(STOP_FOREGROUND_REMOVE)
             MergeWidget.update(this)
             return
@@ -539,7 +539,7 @@ class MergeVpnService : VpnService() {
 
     override fun onRevoke() {
         event("VPN taken away (another VPN app, or the user in Android's settings)")
-        problem = "Another VPN app took over, so NetMerge stopped."
+        problem = getString(R.string.merge_problem_revoked)
         stopMerging()
         super.onRevoke()
     }
