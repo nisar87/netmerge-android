@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- the widget: the app's dark theme (ui/Theme.kt) -->
+    <color name="widget_bg">#FF171B22</color>
+    <color name="widget_text">#FFE6E9EE</color>
+    <color name="widget_text_2">#FF9AA3B0</color>
+    <color name="widget_on_bg">#FF8AB4FF</color>
+    <color name="widget_on_icon">#FF062A63</color>
+    <color name="widget_off_bg">#FF262C36</color>
+    <color name="widget_off_icon">#FF9AA3B0</color>
+    <color name="widget_paused_bg">#FFE8A13A</color>
+    <color name="widget_paused_icon">#FF14181F</color>
+</resources>

@@ -23,7 +23,10 @@ class MergeVpnService : VpnService() {
     // read by Android's network callbacks and the stats thread too
     @Volatile private var nets: DualNetworks? = null
     @Volatile private var stopped = false
-    @Volatile private var active = false // starting or running
+    // starting or running (also in the companion, for the widget)
+    private var active: Boolean
+        get() = activeNow
+        set(v) { activeNow = v }
     @Volatile private var generation = 0 // each start gets its own number; threads of an older start stop
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -67,6 +70,7 @@ class MergeVpnService : VpnService() {
         val gen = ++generation
         thread(name = "merge-start") { safeStart(gen) }
         watchBattery()
+        MergeWidget.update(this) // "starting"
         return START_STICKY
     }
 
@@ -130,6 +134,7 @@ class MergeVpnService : VpnService() {
         nets?.stop()
         nets = null
         MergeTileService.update(this)
+        MergeWidget.update(this)
         event("paused: battery $level%, starts again at $resumeAt%")
         showStatus("Battery $level%. Merging starts again at $resumeAt%.")
     }
@@ -141,6 +146,7 @@ class MergeVpnService : VpnService() {
         event("resumed: battery $level%")
         showStatus("Starting…")
         val gen = ++generation
+        MergeWidget.update(this)
         thread(name = "merge-start") { safeStart(gen) }
     }
 
@@ -283,6 +289,7 @@ class MergeVpnService : VpnService() {
             if (logged("download the block lists") { Blocklists.refresh(this) } == true) logged("load the block lists") { Blocklists.apply(this) }
         }
         MergeTileService.update(this)
+        MergeWidget.update(this)
         Log.i(TAG, "ENGINE started with $json")
         event("started mtu=$mtu ${if (metered) "metered" else "metered-as-networks"} $json")
         thread(name = "merge-stats") {
@@ -342,6 +349,10 @@ class MergeVpnService : VpnService() {
                         (if (it.getString("name") == "wifi") "Wi-Fi " else "Mobile ") + "${((it.getLong("rx") + it.getLong("tx")) * 100 / total).toInt()}%"
                     }
                     val mbps = rate * 8 / 1e6
+                    val wifiPart = all.firstOrNull { it.getString("name") == "wifi" }
+                    val wifiPct = if (total > 0 && wifiPart != null) ((wifiPart.getLong("rx") + wifiPart.getLong("tx")) * 100 / total).toInt() else if (total > 0) 0 else -1
+                    MergeWidget.setNumbers(rate, wifiPct, if (wifiPct >= 0) 100 - wifiPct else -1)
+                    MergeWidget.update(this) // at most every ~6 s, only while the screen is on and a widget is there
                     showStatus(listOfNotNull(
                         if (mbps >= 0.1) "%.1f Mbps".format(mbps) else "Idle",
                         parts.ifEmpty { null },
@@ -473,6 +484,7 @@ class MergeVpnService : VpnService() {
             unwatchBattery()
             if (!stopped) problem = "NetMerge could not start. Check that Wi-Fi or mobile data is on, then try again."
             stopForeground(STOP_FOREGROUND_REMOVE)
+            MergeWidget.update(this)
             return
         }
         retried = true
@@ -499,6 +511,7 @@ class MergeVpnService : VpnService() {
         running = false
         startedAt = 0
         MergeTileService.update(this)
+        MergeWidget.update(this)
         nets?.stop()
         nets = null
         logged("leave the foreground") { stopForeground(STOP_FOREGROUND_REMOVE) }
@@ -581,6 +594,8 @@ class MergeVpnService : VpnService() {
         private const val BUSY = 1_000_000.0 // bytes per second for 4 s: merging can help, bring mobile data up
         private const val QUIET = 100_000.0 // bytes per second for a minute: nothing to gain, let mobile data go
         @Volatile var running = false
+        /** Starting, running or paused for the battery (the widget's "starting" is this without running). */
+        @Volatile var activeNow = false
         /** When merging started (elapsedRealtime; 0 while off), for "running for" on the screen. */
         @Volatile var startedAt = 0L
         /** Why merging stopped by itself, for the screen (null: nothing to say). */
