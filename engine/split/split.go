@@ -39,11 +39,12 @@ type line struct {
 	v6conns               atomic.Int64
 	cap                   float64 // learned capacity (bytes/s): highest recent rate, slowly forgotten
 	lastRx                int64
-	cur                   float64 // smooth weighted round robin state
-	rtt                   float64 // smoothed time to open a connection (s); 0 until the first one
-	answers               int     // connections opened (for rtt)
-	busy                  float64 // seconds it has had connections open (judging a slow network needs no 2 MB)
-	mode                  string  // how it is treated now (see modeOf), for the log
+	cur                   float64            // smooth weighted round robin state
+	rtt                   float64            // smoothed time to open a connection (s); 0 until the first one
+	answers               int                // connections opened (for rtt)
+	busy                  float64            // seconds it had connections receiving data (judging a slow network needs no 2 MB)
+	flows                 map[*Flow]struct{} // its connections' receiving sides (see Flow)
+	mode                  string             // how it is treated now (see modeOf), for the log
 	// A network cut to a trickle for being much slower gets few new connections, often only long quiet ones (push
 	// messages), so it rarely shows that it got faster: seen on a phone, Wi-Fi stayed at a trickle for hours next to
 	// slower mobile data. So now and then it gets a second chance: grace seconds with a fair share, in which it is not
@@ -61,12 +62,19 @@ type line struct {
 	// gets its share back: with one bar for both ways, Wi-Fi at about 15% of mobile's speed went between a trickle
 	// and a full share every 2 to 4 seconds (seen on a phone, 16 times in two minutes).
 	slowSpd bool
+	gone    float64 // seconds since it left (while in Splitter.gone)
+	back    bool    // came back after leaving: what it learned before counts (it is not learning again)
+	recv    int     // its connections that received data at the last tick
 }
 
 // Splitter hands out networks to new connections.
 type Splitter struct {
 	mu    sync.Mutex
 	lines []*line
+	// gone: networks that left lately, by name, with what was learned about them: Wi-Fi is often lost and back a
+	// second later (seen on phones every 4 to 15 minutes), and it came back as a new network that had to learn its
+	// speed again (and started at the other network's speed or 1 MB/s).
+	gone map[string]*line
 	// Note, when set, is told when a network's treatment changes (full share, trickle and why), for the app's log.
 	Note func(string)
 }
@@ -105,11 +113,61 @@ const (
 	slowPartLeave = 0.2
 	trickle       = 32
 	// second chances for a network at a trickle for being much slower (see line.trickled)
+	// recvRun: seconds in a row a connection must receive data to count as wanting data now. Quiet open
+	// connections (push messages, chat, keep-alive) receive now and then; a download on a slow network receives
+	// every second. Only the second kind says a network is slow: with every open connection counted, fast Wi-Fi
+	// holding only quiet connections next to a download on mobile data was judged slow and cut to a trickle
+	// (review, 25 December: 4x faster Wi-Fi got 7% of new connections for 15 minutes).
+	recvRun = 3
+	// keepGone: seconds what was learned about a network that left is kept, should it come back
+	keepGone   = 900.0
 	retryFirst = 30.0
 	retryMax   = 600.0
 	graceFor   = 15.0
 	goodFor    = 60.0
 )
+
+// Flow is one connection's receiving side on one network: the relay calls Got when data arrives, and the splitter
+// learns from it whether the network's connections want data now (see recvRun).
+type Flow struct {
+	seen atomic.Bool
+	run  int // ticks in a row with data (under the splitter's lock)
+}
+
+// Got marks that data arrived on the connection. Any goroutine; cheap.
+func (f *Flow) Got() {
+	if f != nil {
+		f.seen.Store(true)
+	}
+}
+
+// Flow registers a new connection's receiving side on a network; Done when the connection ends.
+func (s *Splitter) Flow(name string) *Flow {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := &Flow{}
+	for _, l := range s.lines {
+		if l.Name == name {
+			if l.flows == nil {
+				l.flows = map[*Flow]struct{}{}
+			}
+			l.flows[f] = struct{}{}
+		}
+	}
+	return f
+}
+
+// Done forgets a connection's receiving side.
+func (s *Splitter) Done(f *Flow) {
+	if f == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.lines {
+		delete(l.flows, f)
+	}
+}
 
 // SetNets replaces the list of networks, keeping what was learned about networks that stay.
 func (s *Splitter) SetNets(nets []Net) {
@@ -127,10 +185,30 @@ func (s *Splitter) SetNets(nets []Net) {
 			sum += l.cap
 		}
 	}
+	stay := map[string]bool{}
+	for _, n := range nets {
+		stay[n.Name] = true
+	}
+	if s.gone == nil {
+		s.gone = map[string]*line{}
+	}
+	for _, l := range s.lines {
+		if !stay[l.Name] {
+			l.gone = 0
+			s.gone[l.Name] = l
+		}
+	}
 	for _, n := range nets {
 		if l, ok := old[n.Name]; ok {
 			l.Net = n
 			next = append(next, l)
+			continue
+		}
+		if g, ok := s.gone[n.Name]; ok {
+			// back within keepGone: what was learned comes back; counters and connections start afresh
+			delete(s.gone, n.Name)
+			next = append(next, &line{Net: n, cap: g.cap, rtt: g.rtt, answers: g.answers, busy: g.busy, mode: g.mode,
+				retry: g.retry, trickled: g.trickled, slowAns: g.slowAns, slowSpd: g.slowSpd, back: !g.learning()})
 			continue
 		}
 		// A network that joins while others are already busy starts as fast as their average: otherwise it would
@@ -162,16 +240,34 @@ func (s *Splitter) Tick(seconds float64) {
 			top = rates[i]
 		}
 	}
+	for name, g := range s.gone {
+		g.gone += seconds
+		if g.gone > keepGone {
+			delete(s.gone, name)
+		}
+	}
 	for i, l := range s.lines {
 		rate := rates[i]
 		l.rate = rate
-		busy := l.active.Load() > 0
-		if busy {
+		receiving, wanting := 0, 0
+		for f := range l.flows {
+			if f.seen.Swap(false) {
+				f.run++
+				receiving++
+				if f.run >= recvRun {
+					wanting++
+				}
+			} else {
+				f.run = 0
+			}
+		}
+		l.recv = receiving
+		if receiving > 0 {
 			l.busy += seconds
 		}
-		// slow, not idle: it has connections open and is far below its learned speed while another network moves
-		// data at the same time (so the apps do want data now; when all are quiet, nothing is judged)
-		if busy && l.busy > 3 && l.grace <= 0 && rate < l.cap/4 && top >= 4*idleBps && rate < top/4 {
+		// slow, not idle: a connection on it has received data every second for a while (so it wants data now), and
+		// it is far below its learned speed while another network moves data at the same time
+		if wanting > 0 && l.busy > 3 && l.grace <= 0 && rate < l.cap/4 && top >= 4*idleBps && rate < top/4 {
 			l.cap *= math.Pow(slowForget, seconds)
 			if rate > l.cap {
 				l.cap = rate
@@ -316,7 +412,7 @@ const measured = 2 << 20
 
 // learning: it has not shown its speed yet (its speed is only the guess it started with).
 func (l *line) learning() bool {
-	return l.rx.Load() <= measured && l.busy < judged
+	return !l.back && l.rx.Load() <= measured && l.busy < judged
 }
 
 // bests: the highest learned speed and the quickest answer time among the networks for this kind of address. A
@@ -372,7 +468,11 @@ func (l *line) weight(fastest, quickest float64) float64 {
 	if l.muchSlower(fastest) {
 		return fastest / trickle
 	}
-	return l.cap
+	// what a new connection can expect on it: its speed shared with the connections receiving on it now. A network
+	// busy with big downloads gets fewer new connections than an idle one as fast (connections differ hugely in size,
+	// so where the few big ones landed decided most of the traffic). Half weight per receiving connection: they do
+	// not all want its full speed.
+	return l.cap / (1 + 0.5*float64(l.recv))
 }
 
 // Answered records how long a network took to open a connection (TCP handshake): the time web pages wait on it.
