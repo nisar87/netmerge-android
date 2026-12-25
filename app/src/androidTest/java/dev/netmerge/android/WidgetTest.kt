@@ -40,12 +40,15 @@ class WidgetTest {
                 val rv = MergeWidget.build(c, large)
                 lateinit var v: android.view.View
                 InstrumentationRegistry.getInstrumentation().runOnMainSync { v = rv.apply(c, FrameLayout(c)) }
-                assertEquals("$state large=$large", c.getString(status), text(v, R.id.widget_status))
+                val smallOn = !large && state == MergeWidget.State.ON // 2x1 while merging: speed, then each share
+                if (smallOn) assertEquals("80.0 Mbps", text(v, R.id.widget_status).replace(',', '.'))
+                else assertEquals("$state large=$large", c.getString(status), text(v, R.id.widget_status))
                 val desc = v.findViewById<android.view.View>(R.id.widget_toggle).contentDescription.toString()
                 assertEquals(c.getString(if (state == MergeWidget.State.OFF) R.string.widget_toggle_start else R.string.widget_toggle_stop), desc)
                 assertTrue(text(v, R.id.widget_speed).isNotEmpty())
-                if (state == MergeWidget.State.ON) assertEquals("80.0 Mbps", text(v, R.id.widget_speed).replace(',', '.'))
-                if (!large && state == MergeWidget.State.ON) assertTrue(text(v, R.id.widget_share).contains("70%"))
+                if (state == MergeWidget.State.ON && large) assertEquals("80.0 Mbps", text(v, R.id.widget_speed).replace(',', '.'))
+                if (smallOn) assertTrue(text(v, R.id.widget_speed).contains("70%"))
+                if (smallOn) assertTrue(text(v, R.id.widget_share).contains("30%"))
                 if (large) {
                     assertTrue(text(v, R.id.widget_today).isNotEmpty())
                     if (state == MergeWidget.State.ON) assertTrue(text(v, R.id.widget_share).contains("70%"))

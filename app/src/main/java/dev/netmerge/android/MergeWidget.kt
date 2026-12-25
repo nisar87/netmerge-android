@@ -215,9 +215,13 @@ open class MergeWidget : AppWidgetProvider() {
                 State.STARTING -> c.getString(R.string.widget_please_wait)
             })
             // each network's share: on the 2x1 widget only while merging (otherwise the line above says enough)
+            // 2x1 while merging: the speed on top (the button's colour says merging), then each network's share on a
+            // line of its own ("Wi-Fi 62% · Mobile 38%" was cut at 2x1)
             if (!large) {
                 if (s == State.ON && wifiPct >= 0) {
-                    v.setTextViewText(R.id.widget_share, c.getString(R.string.widget_share, wifiPct, mobilePct))
+                    v.setTextViewText(R.id.widget_status, if (mbps >= 0.1) c.getString(R.string.widget_speed, "%.1f".format(mbps)) else c.getString(R.string.widget_status_on))
+                    v.setTextViewText(R.id.widget_speed, c.getString(R.string.widget_share_wifi, wifiPct))
+                    v.setTextViewText(R.id.widget_share, c.getString(R.string.widget_share_mobile, mobilePct))
                     v.setViewVisibility(R.id.widget_share, android.view.View.VISIBLE)
                 } else v.setViewVisibility(R.id.widget_share, android.view.View.GONE)
             }

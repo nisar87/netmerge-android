@@ -482,6 +482,8 @@
     <string name="widget_preview_speed_short">84 Mbps</string>
     <string name="widget_preview_today">Mobile data today: 310 MB</string>
     <string name="widget_preview_month">This month: 4.2 GB of 20 GB</string>
+    <string name="widget_share_wifi">Wi-Fi %1$d%%</string>
+    <string name="widget_share_mobile">Mobile data %1$d%%</string>
     <string name="widget_toggle_start">Start merging</string>
     <string name="widget_toggle_stop">Stop merging</string>
     <!-- Asked once, after the welcome or at the first open after an update -->

@@ -57,6 +57,9 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 3)
         if (savedInstanceState == null && intent.hasExtra("merge")) pending += Intent(intent)
         tabRequest.value = intent.getStringExtra("tab")
+        dev.netmerge.android.ui.SettingsPage.request.value = intent.getStringExtra("settingspage") // limits, battery
+        // screenshots (ci/screenshots.sh): the widget offer counts as answered
+        if (intent.getBooleanExtra("nowidgetoffer", false)) getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("widgetOffered", true).apply()
         if (intent.getBooleanExtra("speedtest", false)) { tabRequest.value = "test"; speedTest.value = true }
         checkUpdates.value = intent.getBooleanExtra("checkupdates", false)
         if (savedInstanceState == null) downloadIntent(intent)
@@ -68,6 +71,8 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.hasExtra("merge")) pending += Intent(intent)
         intent.getStringExtra("tab")?.let { tabRequest.value = it }
+        intent.getStringExtra("settingspage")?.let { dev.netmerge.android.ui.SettingsPage.request.value = it }
+        if (intent.getBooleanExtra("nowidgetoffer", false)) getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("widgetOffered", true).apply()
         if (intent.getBooleanExtra("speedtest", false)) { tabRequest.value = "test"; speedTest.value = true }
         if (intent.getBooleanExtra("checkupdates", false)) checkUpdates.value = true
         if (intent.getBooleanExtra("senddiagnostics", false)) Diagnostics.maybeSend(this, force = true)
