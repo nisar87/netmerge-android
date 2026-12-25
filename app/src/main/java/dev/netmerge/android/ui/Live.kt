@@ -36,6 +36,10 @@ data class Live(
     val runningSecs: Long = 0,   // how long merging has run
     val mobileToday: Long = 0,
     val overLimit: Boolean = false,
+    val overWhich: String? = null,    // "daily" or "monthly"
+    val mobileMonth: Long = 0,        // mobile data merging used this billing month
+    val mobileKind: String? = null,   // "5G", "4G", "3G", "2G" while mobile data is connected
+    val mobileSignal: Int = -1,       // 0-4 bars, -1 not known
     val blockOn: Boolean = true,
     val blockNames: Int = 0,
     val blocked: Long = 0,
@@ -114,7 +118,9 @@ class LiveReader(private val ctx: Context) {
             history = history.toList(), upHistory = upHistory.toList(),
             netHistory = netHist.mapValues { it.value.toList() }, peak = peak, sessionBytes = session,
             runningSecs = if (running && MergeVpnService.startedAt > 0) (now - MergeVpnService.startedAt) / 1000 else 0,
-            mobileToday = Usage.mobileToday(ctx), overLimit = MergeVpnService.overLimit,
+            mobileToday = Usage.mobileToday(ctx), overLimit = MergeVpnService.overLimit, overWhich = MergeVpnService.overWhich,
+            mobileMonth = Usage.mobileThisMonth(ctx, dev.netmerge.android.Settings.billingDay(ctx)),
+            mobileKind = mobileKind(ctx), mobileSignal = mobileSignal(ctx),
             blockOn = Blocklists.on(ctx), blockNames = b?.optInt("names") ?: 0,
             blocked = b?.optLong("blocked") ?: 0, asked = b?.optLong("asked") ?: 0, recent = recent,
             blockedToday = Usage.blockedToday(ctx), problem = if (running) null else MergeVpnService.problem,
@@ -130,6 +136,33 @@ class LiveReader(private val ctx: Context) {
         fun mobileDataOn(ctx: Context): Boolean = runCatching {
             (ctx.getSystemService(android.telephony.TelephonyManager::class.java)).isDataEnabled
         }.getOrDefault(true)
+
+        /**
+         * The mobile network's generation, from Android's name for it ("LTE", "NR", "HSPA"): needs no permission
+         * (TelephonyManager's network type would need the phone permission). 5G next to 4G (non-standalone) shows
+         * as 4G here. Null when mobile data is not connected.
+         */
+        @Suppress("DEPRECATION")
+        fun mobileKind(ctx: Context): String? = runCatching {
+            val cm = ctx.getSystemService(ConnectivityManager::class.java)
+            val n = cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true }
+                ?: return@runCatching null
+            generation(cm.getNetworkInfo(n)?.subtypeName)
+        }.getOrNull()
+
+        fun generation(subtype: String?): String? = when (subtype?.uppercase()?.replace("-", "")?.replace(" ", "")) {
+            null, "" -> null
+            "NR" -> "5G"
+            "LTE", "LTE_CA", "LTECA", "IWLAN" -> "4G"
+            "HSPA", "HSPAP", "HSPA+", "HSDPA", "HSUPA", "UMTS", "EVDO_0", "EVDO_A", "EVDO_B", "EHRPD", "TD_SCDMA", "TDSCDMA" -> "3G"
+            "EDGE", "GPRS", "CDMA", "1XRTT", "GSM", "IDEN" -> "2G"
+            else -> null
+        }
+
+        /** Signal bars of the mobile network, 0-4 (no permission needed); -1 when not known. */
+        fun mobileSignal(ctx: Context): Int = runCatching {
+            ctx.getSystemService(android.telephony.TelephonyManager::class.java).signalStrength?.level ?: -1
+        }.getOrDefault(-1)
 
         /** Which of Wi-Fi / mobile data are connected now, without asking Android to keep anything up. */
         fun upNow(ctx: Context): Set<String> {

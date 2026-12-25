@@ -54,6 +54,23 @@ object Alerts {
             "Merging used $mb MB of mobile data today and now uses Wi-Fi only until midnight. You can change the limit in Settings.", "settings")
     }
 
+    /** Merging used up the monthly limit: once a day while it lasts. */
+    fun monthlyReached(c: Context, gb: Long) {
+        if (!onceToday(c, "monthly")) return
+        show(c, DATA, "Monthly mobile data limit reached",
+            "Merging used the $gb GB you allowed this month and now uses Wi-Fi only until your billing day. You can change the limit in Settings.", "settings")
+    }
+
+    /** 75% and 90% of the monthly limit: each once per billing month. */
+    fun monthlyWarning(c: Context, pct: Int, usedMB: Long, gb: Long, period: String) {
+        val key = "warn$pct"
+        if (p(c).getString(key, null) == period) return
+        p(c).edit().putString(key, period).apply()
+        if (pct == 90) p(c).edit().putString("warn75", period).apply() // no 75% notice after the 90% one
+        show(c, DATA, "$pct% of your monthly mobile data limit used",
+            "Merging used ${"%.1f".format(usedMB / 1000.0)} of $gb GB this month. At the limit it uses Wi-Fi only until your billing day.", "settings")
+    }
+
     /** No daily limit and merging used a lot of mobile data today: once a day. */
     fun dataUsed(c: Context, mb: Long) {
         if (!onceToday(c, "data")) return
