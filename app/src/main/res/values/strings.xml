@@ -1,6 +1,458 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    Every text NetMerge shows, in English (the default). To add a language, copy this file to values-xx/strings.xml
+    and translate the texts, not the names: see docs/translating.md.
+
+    Placeholders (%1$s, %2$d) are filled in by the app: keep them, in any order the language needs. %% is a percent
+    sign. "NetMerge", "Wi-Fi", "VPN" and "Mbps" are usually left as they are.
+
+    Some English texts are looked for by test scripts (ci/*.sh) and tests: change them only together with those.
+-->
 <resources>
-    <!-- The home-screen widget (MergeWidget.kt) -->
+    <string name="app_name" translatable="false">NetMerge</string>
+    <!-- the app's entry in Android's share sheet: a shared link is downloaded with Wi-Fi and mobile data at once -->
+    <string name="share_download_label">Download with NetMerge</string>
+
+    <!-- ============================================================ common words and units -->
+    <string name="net_wifi">Wi-Fi</string>
+    <string name="net_mobile">Mobile data</string>
+    <!-- a speed: %1$s is the number (12.5) -->
+    <string name="unit_mbps">%1$s Mbps</string>
+    <!-- the unit alone, after a large number shown on its own -->
+    <string name="unit_mbps_alone">Mbps</string>
+    <!-- sizes: %1$s is the number -->
+    <string name="unit_kb">%1$s KB</string>
+    <string name="unit_mb">%1$s MB</string>
+    <string name="unit_gb">%1$s GB</string>
+    <!-- a percentage: %1$d is the number -->
+    <string name="percent">%1$d%%</string>
+    <!-- how long merging has run: seconds; minutes and seconds; hours and minutes -->
+    <string name="duration_s">%1$ds</string>
+    <string name="duration_m_s">%1$dm %2$ds</string>
+    <string name="duration_h_m">%1$dh %2$dm</string>
+    <!-- the part of the traffic each network carried -->
+    <string name="share_wifi">Wi-Fi %1$d%%</string>
+    <string name="share_mobile">Mobile %1$d%%</string>
+    <string name="share_wifi_mobile">Wi-Fi %1$d%% · Mobile %2$d%%</string>
+
+    <!-- ============================================================ the tabs at the bottom (short: they must fit) -->
+    <string name="tab_home">Home</string>
+    <string name="tab_speed">Speed</string>
+    <string name="tab_blocking">Blocking</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- ============================================================ Home -->
+    <!-- the line under the title -->
+    <string name="home_status_starting">Starting…</string>
+    <!-- %1$d: the battery level now, %2$d: the level merging starts again at -->
+    <string name="home_status_paused">Paused to save battery (%1$d%%). Starts again at %2$d%%.</string>
+    <string name="home_status_running">Wi-Fi and mobile data working together</string>
+    <string name="home_status_ready">Wi-Fi and mobile data are ready</string>
+    <string name="home_status_no_network">No network</string>
+    <string name="home_status_ready_wakes_mobile">Ready: merging wakes mobile data</string>
+    <string name="home_status_turn_on_mobile">Turn on mobile data to merge</string>
+    <string name="home_status_connect_wifi">Connect to Wi-Fi to merge</string>
+
+    <!-- the merging switch at the top: its label (short) -->
+    <string name="home_switch_starting">Starting</string>
+    <!-- Test scripts look for this English word on Home (ci/battery.sh). -->
+    <string name="home_switch_paused">Paused</string>
+    <string name="home_switch_on">Merging on</string>
+    <string name="home_switch_off">Merging off</string>
+    <!-- the switch as TalkBack says it. Test scripts look for "Merging is paused" (ci/battery.sh). -->
+    <string name="home_switch_said_starting">Merging is starting</string>
+    <string name="home_switch_said_paused">Merging is paused to save battery</string>
+    <string name="home_switch_said_on">Merging is on</string>
+    <string name="home_switch_said_off">Merging is off</string>
+    <!-- TalkBack: "double-tap to stop merging" -->
+    <string name="home_switch_action_stop">stop merging</string>
+    <string name="home_switch_action_start">start merging</string>
+
+    <!-- a speed test running, shown on Home. %1$s: what it does now ("Wi-Fi: download") -->
+    <string name="home_speed_test_running">Speed test: %1$s</string>
+    <string name="home_speed_test_note">It tests each network on its own, outside merging, so the dial below does not count it. Tap to watch it.</string>
+
+    <!-- a newer version. %1$s: the version (0.3.0) -->
+    <string name="home_update_ready">NetMerge %1$s is ready</string>
+    <string name="home_update_ready_beta">NetMerge %1$s is ready (beta)</string>
+    <string name="home_update_note">Download opens it in your browser; tap the download to install it over this version. Your settings stay.</string>
+    <string name="home_update_later">Later</string>
+    <string name="home_update_download">Download</string>
+
+    <!-- the dial. For TalkBack: %1$s the speed, %2$d Wi-Fi's part, %3$d mobile data's part -->
+    <string name="home_dial_description">Combined download %1$s Mbps. Wi-Fi %2$d%%, mobile data %3$d%% of the traffic.</string>
+    <string name="home_dial_description_off">Combined download: not merging</string>
+    <!-- what the dial shows now -->
+    <string name="home_dial_starting">Starting</string>
+    <!-- Test scripts look for this English word on Home (ci/battery.sh). -->
+    <string name="home_dial_paused">Paused</string>
+    <string name="home_dial_off">Off</string>
+    <string name="home_dial_idle">Idle</string>
+    <string name="home_dial_uploading">Uploading</string>
+    <string name="home_dial_downloading">Downloading</string>
+    <!-- %1$d: the dial's top speed -->
+    <string name="home_dial_scale">scale 0–%1$d Mbps</string>
+    <string name="home_start_merging">Start merging</string>
+
+    <!-- the numbers under the dial: a label, and a short caption under the value -->
+    <string name="home_tile_upload">Upload</string>
+    <string name="home_tile_upload_caption">Mbps · combined, right now</string>
+    <string name="home_tile_peak">Peak speed</string>
+    <string name="home_tile_peak_caption">Mbps · since merging started</string>
+    <string name="home_tile_downloaded">Downloaded</string>
+    <string name="home_tile_downloaded_caption">all networks, since merging started</string>
+    <string name="home_tile_running">Running for</string>
+    <!-- %1$d of %2$d networks (Wi-Fi, mobile data) carry traffic now -->
+    <string name="home_tile_running_caption">%1$d of %2$d networks in use</string>
+    <string name="home_tile_mobile_today">Mobile data today</string>
+    <string name="home_tile_mobile_today_caption">used by merging</string>
+    <string name="home_tile_daily_limit_reached">daily limit reached</string>
+    <string name="home_tile_monthly_limit_reached">monthly limit reached</string>
+    <string name="home_tile_blocked">Ads blocked today</string>
+    <!-- ad blocking switched off -->
+    <string name="home_tile_blocked_off">Off</string>
+    <string name="home_tile_blocked_caption">ads &amp; trackers</string>
+
+    <!-- each network's card -->
+    <string name="home_networks_title">Your networks</string>
+    <string name="home_networks_subtitle">Live speed of each network, last 60 seconds</string>
+    <!-- mobile signal strength: %1$d of 4 bars -->
+    <string name="home_net_signal">signal %1$d/4</string>
+    <string name="home_net_signal_said">Signal %1$d of 4 bars</string>
+    <!-- a network's state (short) -->
+    <string name="home_net_asleep">Asleep</string>
+    <string name="home_net_not_connected">Not connected</string>
+    <string name="home_net_online">Online</string>
+    <string name="home_net_not_in_use">Online · not in use</string>
+    <string name="home_net_idle">Online · idle</string>
+    <string name="home_net_merging">Merging</string>
+    <string name="home_net_asleep_note">Mobile data is on; the phone keeps it asleep while Wi-Fi is used. Merging wakes it.</string>
+    <!-- %1$s: the mobile network's kind (4G, 5G) -->
+    <string name="home_net_top_bar_note">Your phone\'s top bar may not show %1$s while Wi-Fi is on: Android shows only its main connection there. The speed below is mobile data in use.</string>
+    <string name="home_net_share">Share of traffic</string>
+
+    <!-- the dial's words (Home and Speed test). Eyebrows are written in capitals above the number. -->
+    <string name="dial_eyebrow_combined">COMBINED</string>
+    <string name="dial_unit_down">Mbps down</string>
+    <string name="dial_unit_up">Mbps up</string>
+    <string name="dial_no_reading">no reading</string>
+    <!-- the dial as TalkBack says it: %1$s what it shows (Combined), %2$s the speed, %3$s the unit (Mbps down) -->
+    <string name="dial_said">%1$s %2$s %3$s</string>
+    <!-- an older speedometer's caption: %1$s says what it measures -->
+    <string name="gauge_caption">Mbps · %1$s</string>
+
+    <!-- ============================================================ Speed test -->
+    <string name="speed_title">Speed test</string>
+    <!-- %1$d: how many connections at once -->
+    <string name="speed_intro">Tests Wi-Fi alone, mobile data alone, then both together, with %1$d connections at once: enough to show the full merged speed. About a minute.</string>
+    <!-- Wi-Fi and mobile data at once (a result row) -->
+    <string name="speed_both">Both together</string>
+    <string name="speed_eyebrow_upload">UPLOAD</string>
+    <string name="speed_eyebrow_download">DOWNLOAD</string>
+    <string name="speed_eyebrow_merged">MERGED</string>
+    <string name="speed_eyebrow_mobile">MOBILE</string>
+    <string name="speed_eyebrow_wifi">WI-FI</string>
+    <string name="speed_eyebrow_ready">READY</string>
+    <!-- what the test does now. %1$s: a network (Wi-Fi, Mobile data, Both together) -->
+    <string name="speed_phase_download">%1$s: download</string>
+    <string name="speed_phase_upload">%1$s: upload</string>
+    <string name="speed_phase_finding">Finding Wi-Fi and mobile data</string>
+    <string name="speed_phase_no_network">No network to test</string>
+    <string name="speed_phase_waking">Waking mobile data</string>
+    <!-- %1$d: seconds left at most -->
+    <string name="speed_phase_waking_left">Waking mobile data… up to %1$d s</string>
+    <string name="speed_phase_done">Done</string>
+    <string name="speed_phase_stopped_none">Stopped before a network finished</string>
+    <string name="speed_phase_stopped_some">Stopped: results for the networks that finished</string>
+    <string name="speed_stop">Stop</string>
+    <string name="speed_start">Start test</string>
+    <string name="speed_again">Test again</string>
+    <!-- %1$s: about how many percent faster (25) -->
+    <string name="speed_gain">Merging adds about %1$s%% to your faster network\'s download.</string>
+    <string name="speed_gain_little">Merging adds little now: one network is much slower than the other, or both share one line.</string>
+    <!-- %1$s: megabytes -->
+    <string name="speed_mobile_used">This test used %1$s MB of mobile data.</string>
+    <string name="speed_merging_on_note">Merging is on: apps using the internet now share the networks with the test and lower its numbers.</string>
+    <!-- why a direction got no result. %1$s: the reason (may be a technical error name) -->
+    <string name="speed_error_download_failed">download failed: %1$s</string>
+    <string name="speed_error_upload_failed">upload failed: %1$s</string>
+    <string name="speed_error_too_slow">too slow to measure</string>
+    <!-- %1$d: the server's answer code (HTTP) -->
+    <string name="speed_error_server_code">server answered %1$d</string>
+    <string name="speed_error_mobile_not_up">did not come up: is it on?</string>
+
+    <!-- ============================================================ Fast download (Speed tab, notifications) -->
+    <string name="download_title">Fast download</string>
+    <string name="download_intro">One big file over Wi-Fi and mobile data at the same time, saved to Downloads. You can also share a link from any app to \"Download with NetMerge\".</string>
+    <string name="download_paste_link">Paste a link that starts with http:// or https://</string>
+    <string name="download_link_label">Link to a file</string>
+    <string name="download_button">Download</string>
+    <string name="download_cancel">Cancel</string>
+    <string name="download_open">Open</string>
+    <!-- %1$s: the file's name -->
+    <string name="download_done">Downloaded %1$s</string>
+    <!-- %1$s: the size, %2$s: seconds, %3$s: the speed in Mbps -->
+    <string name="download_result">%1$s in %2$s s, %3$s Mbps</string>
+    <!-- the progress line and the file's size: "45% · 38.2 Mbps of 1.2 GB" -->
+    <string name="download_status_of">%1$s of %2$s</string>
+    <!-- how much came over each network: two sizes -->
+    <string name="download_split">Wi-Fi %1$s · Mobile data %2$s</string>
+    <string name="download_failed_generic">The download failed</string>
+    <string name="download_failed_title">Download failed</string>
+    <!-- %1$s: a technical error name -->
+    <string name="download_failed_kind">Failed (%1$s)</string>
+    <string name="download_cancelled">Cancelled</string>
+    <string name="download_channel_progress">Downloads in progress</string>
+    <string name="download_channel_done">Finished downloads</string>
+    <!-- what the download does now -->
+    <string name="download_phase_starting">Starting</string>
+    <string name="download_phase_could_not_start">Could not start</string>
+    <string name="download_phase_failed">Failed</string>
+    <string name="download_phase_finding">Finding Wi-Fi and mobile data</string>
+    <string name="download_phase_asking">Asking the server about the file</string>
+    <string name="download_phase_downloading">Downloading</string>
+    <string name="download_phase_done">Downloaded</string>
+    <!-- notes under the progress -->
+    <string name="download_note_no_pieces">The server does not allow downloading in pieces, so this uses one network.</string>
+    <string name="download_note_small">A small file: one network is enough.</string>
+    <string name="download_note_wifi_asked">Wi-Fi only (asked for).</string>
+    <!-- %1$s: why mobile data is not used (one of the download_refusal_* texts) -->
+    <string name="download_note_wifi_only">Wi-Fi only: %1$s.</string>
+    <string name="download_note_wifi_only_from_here">Wi-Fi only from here: %1$s.</string>
+    <string name="download_note_no_mobile">Mobile data is not available, so this uses Wi-Fi alone.</string>
+    <!-- why mobile data is not used for a download (after "Wi-Fi only: ") -->
+    <string name="download_refusal_wifi_only">Wi-Fi only asked for</string>
+    <string name="download_refusal_roaming">roaming (allowed in Settings)</string>
+    <string name="download_refusal_daily">daily limit for mobile data reached</string>
+    <string name="download_refusal_monthly">monthly limit for mobile data reached</string>
+    <!-- why a download ended. %1$s: a technical error name; %1$d: the server's answer code (HTTP) -->
+    <string name="download_error_start">NetMerge could not start the download</string>
+    <string name="download_error_no_network">No network is connected</string>
+    <string name="download_error_no_space">Not enough free space for this file</string>
+    <string name="download_error_create">Could not create the file in Downloads</string>
+    <string name="download_error_wrong_size">The file came out at the wrong size</string>
+    <string name="download_error_not_link">Not a web link</string>
+    <string name="download_error_unreachable">The server could not be reached (%1$s)</string>
+    <string name="download_error_code">The server answered with code %1$d</string>
+    <string name="download_error_ended_early">The download ended early</string>
+    <string name="download_error_failed_kind">The download failed (%1$s)</string>
+    <string name="download_error_lost">Lost the connection to the server</string>
+    <string name="download_error_not_finished">The download did not finish (the networks failed)</string>
+    <string name="download_error_changed">The file changed on the server while downloading</string>
+    <string name="download_error_server_failing">The server kept failing</string>
+
+    <!-- ============================================================ Ad blocking -->
+    <string name="blocking_title">Ad blocking</string>
+    <string name="blocking_intro">Ads, trackers and harmful sites are stopped for every app, while NetMerge is on.</string>
+    <string name="blocking_switch">Block ads &amp; trackers</string>
+    <string name="blocking_starts_when_on">Starts when NetMerge is on</string>
+    <!-- %1$s blocked of %2$s look-ups (names asked for); the form follows the second number -->
+    <plurals name="blocking_blocked_of">
+        <item quantity="one">%1$s blocked of %2$s look-up</item>
+        <item quantity="other">%1$s blocked of %2$s look-ups</item>
+    </plurals>
+    <string name="blocking_switch_off">Off</string>
+    <!-- a heading: the block lists -->
+    <string name="blocking_lists">Lists</string>
+    <string name="blocking_pack_ads">Ads &amp; trackers</string>
+    <string name="blocking_pack_ads_about">A large, well kept list of ad and tracking sites (HaGeZi Light, about 90,000 sites).</string>
+    <string name="blocking_pack_pro">Stronger: more trackers and annoyances</string>
+    <string name="blocking_pack_pro_about">A bigger list (HaGeZi Pro, about 220,000 sites). May break a few sites; allow them from Recent blocks.</string>
+    <string name="blocking_pack_malware">Malware &amp; phishing</string>
+    <string name="blocking_pack_malware_about">Sites used for malware, phishing and scams (HaGeZi Threat Intelligence Mini).</string>
+    <string name="blocking_not_downloaded">Not downloaded yet</string>
+    <!-- %1$s: when, said by Android ("5 minutes ago") -->
+    <string name="blocking_updated">Updated %1$s</string>
+    <string name="blocking_update_now">Update lists now</string>
+    <string name="blocking_downloading">Downloading lists…</string>
+    <string name="blocking_download_failed">Could not download the lists; the ones on the phone stay in use</string>
+    <!-- %1$s: how many sites (a number) -->
+    <plurals name="blocking_sites_on_lists">
+        <item quantity="one">%1$s site on the lists</item>
+        <item quantity="other">%1$s sites on the lists</item>
+    </plurals>
+    <string name="blocking_off_note">Blocking is off</string>
+    <string name="blocking_recent">Recently blocked</string>
+    <string name="blocking_recent_hint">If an app or site stops working, allow what it needs.</string>
+    <string name="blocking_nothing_yet">Nothing blocked yet</string>
+    <!-- how often a site was blocked -->
+    <plurals name="blocking_times">
+        <item quantity="one">once</item>
+        <item quantity="other">%1$d times</item>
+    </plurals>
+    <!-- a button: never block this site -->
+    <string name="blocking_allow">Allow</string>
+    <string name="blocking_allowed">Always allowed</string>
+    <string name="blocking_never_blocked">never blocked</string>
+    <!-- a button: block this site again -->
+    <string name="blocking_remove">Remove</string>
+    <!-- the path is the one on Samsung phones; translate it as the phone's own Settings say it -->
+    <string name="blocking_private_dns">If Private DNS (Settings → Connections → More connection settings) is set to a specific provider, apps ask that provider directly and ads are not blocked. \"Automatic\" or \"Off\" works.</string>
+
+    <!-- ============================================================ Settings -->
+    <string name="settings_title">Settings</string>
+    <!-- section headings -->
+    <string name="settings_section_mobile">Mobile data</string>
+    <string name="settings_section_battery">Battery</string>
+    <!-- starting NetMerge (with the phone) -->
+    <string name="settings_section_start">Start</string>
+    <string name="settings_section_apps">Apps</string>
+    <string name="settings_section_check">Check</string>
+    <string name="settings_section_diagnostics">Diagnostics</string>
+    <string name="settings_section_about">About</string>
+
+    <string name="settings_on_demand">Only when it helps</string>
+    <string name="settings_on_demand_detail">Mobile data is let go after a quiet minute and comes back for big downloads. Saves battery; a download already running gains less.</string>
+    <string name="settings_roaming">Use mobile data while roaming</string>
+    <string name="settings_roaming_detail">Off: merging leaves mobile data alone abroad, where it can cost a lot.</string>
+    <string name="settings_roaming_detail_now">Roaming now. Off: merging leaves mobile data alone abroad, where it can cost a lot.</string>
+    <string name="settings_daily_limit">Daily limit</string>
+    <!-- %1$s: mobile data used today (310 MB) -->
+    <string name="settings_daily_limit_detail">Mobile data merging may use per day. Used today: %1$s</string>
+    <!-- no limit -->
+    <string name="settings_limit_none">None</string>
+    <string name="settings_monthly_limit">Monthly limit</string>
+    <!-- %1$s: mobile data used this billing month (2.1 GB) -->
+    <string name="settings_monthly_limit_detail">Mobile data merging may use per billing month; you get a notice at 75%% and 90%%. Used this month: %1$s</string>
+    <!-- %1$d: the day of the month (1-28) -->
+    <string name="settings_billing_day">Plan starts again on day %1$d of each month</string>
+    <string name="settings_billing_day_earlier">Earlier billing day</string>
+    <string name="settings_billing_day_later">Later billing day</string>
+
+    <string name="settings_battery_stop">Pause when battery is low</string>
+    <string name="settings_battery_stop_detail">Merging stops at this level; apps keep using the phone\'s normal network.</string>
+    <!-- never pause for the battery -->
+    <string name="settings_battery_never">Never</string>
+    <string name="settings_battery_resume">Start again when charged to</string>
+    <!-- %1$d: the battery level now -->
+    <string name="settings_battery_paused_now">Paused now: battery %1$d%%.</string>
+    <string name="settings_battery_resume_detail">Merging comes back by itself at this level.</string>
+
+    <string name="settings_always_on">Start automatically</string>
+    <!-- "Always-on VPN" is Android's name for the setting: use the phone's own words for it -->
+    <string name="settings_always_on_detail">Opens Android\'s VPN settings: tap the gear next to NetMerge and turn on \"Always-on VPN\". NetMerge then starts with the phone.</string>
+    <string name="settings_apps_none">None. Use it for apps that do not work with a VPN.</string>
+    <!-- how many apps are left out of merging -->
+    <plurals name="settings_apps_count">
+        <item quantity="one">%1$d app</item>
+        <item quantity="other">%1$d apps</item>
+    </plurals>
+
+    <string name="settings_check">Check both networks</string>
+    <string name="settings_check_detail">Opens a connection on Wi-Fi and on mobile data and shows how fast each answers</string>
+    <string name="settings_checking">Checking…</string>
+
+    <string name="settings_diagnostics">Send diagnostics</string>
+    <string name="settings_diagnostics_detail">Helps fix bugs: NetMerge\'s own log (starts, stops, network changes, speeds; never the sites or apps you use), settings, phone model and crashes, a few times a day on Wi-Fi.</string>
+    <!-- %1$s: when, said by Android ("2 hours ago") -->
+    <string name="settings_diagnostics_last_sent">Last sent %1$s.</string>
+
+    <string name="settings_how_it_works">How merging works</string>
+    <string name="settings_how_it_works_detail">NetMerge runs a VPN on the phone that sends each new connection out on Wi-Fi or mobile data, more of them on the faster one. Downloads, app stores, browsers and streaming open many connections and get faster; one single connection cannot be faster than one network. Mobile data used while merging counts against your plan. Your traffic goes straight out on your own networks; with diagnostics on, NetMerge also sends its own log (see above).</string>
+    <!-- %1$s: the version (0.3.0) -->
+    <string name="settings_version">Version %1$s · made by Nisar Ahmad</string>
+    <!-- %1$s: the version (0.3.0) -->
+    <string name="settings_update_download">Download NetMerge %1$s</string>
+    <string name="settings_update_check">Check for updates</string>
+    <string name="settings_update_detail">NetMerge also looks by itself once a day</string>
+    <string name="settings_web">NetMerge for Android on the web</string>
+    <string name="settings_web_detail">nisarworks.com: news, help and new versions</string>
+    <string name="settings_more">More from Nisarworks</string>
+    <string name="settings_more_detail">NetMerge for Windows and other free tools</string>
+
+    <!-- the result of "Check both networks", one line per network. %1$s: Wi-Fi or Mobile data; %2$d: milliseconds or
+         the server's answer code. Tests read these English lines (CheckSummaryTest). -->
+    <string name="check_not_connected">%1$s: not connected</string>
+    <string name="check_works">%1$s: works, answered in %2$d ms</string>
+    <string name="check_other_network">%1$s: answered in %2$d ms, but through another network</string>
+    <string name="check_unexpected">%1$s: connected, but the internet did not answer as expected (code %2$d)</string>
+    <string name="check_no_internet">%1$s: connected, but no internet</string>
+    <string name="check_merging_on">Merging is on</string>
+    <string name="check_merging_off">Merging is off</string>
+
+    <!-- updates (Settings' line) -->
+    <string name="update_checking">Checking…</string>
+    <!-- %1$s: the version (0.3.0) -->
+    <string name="update_ready">Version %1$s is ready: tap to download</string>
+    <string name="update_up_to_date">You have the newest version</string>
+    <!-- %1$s: a technical reason -->
+    <string name="update_failed">Could not check: %1$s</string>
+
+    <!-- ============================================================ Apps left out -->
+    <string name="apps_title">Apps left out of merging</string>
+    <string name="apps_back">Back</string>
+    <string name="apps_intro">Ticked apps use the phone\'s normal network, as if NetMerge were off. Applies the next time merging starts.</string>
+    <string name="apps_search">Search apps</string>
+
+    <!-- ============================================================ Welcome (the first start) -->
+    <string name="welcome_title">Wi-Fi and mobile data,\ntogether</string>
+    <string name="welcome_faster">Faster downloads</string>
+    <string name="welcome_faster_detail">Each new connection goes out on Wi-Fi or mobile data, more of them on the faster one.</string>
+    <string name="welcome_ads">Fewer ads and trackers</string>
+    <string name="welcome_ads_detail">Ad, tracker and scam sites are blocked for every app while NetMerge is on.</string>
+    <string name="welcome_control">You stay in control</string>
+    <string name="welcome_control_detail">See what each network carries, set a daily limit for mobile data, leave apps out.</string>
+    <string name="welcome_vpn">Android will ask once</string>
+    <string name="welcome_vpn_detail">NetMerge works as a VPN on your phone. Your traffic goes straight out on your own networks, never through us.</string>
+    <string name="welcome_diagnostics">Send diagnostics to help fix bugs</string>
+    <string name="welcome_diagnostics_detail">NetMerge\'s own log, settings, phone model and crashes, on Wi-Fi. Never the sites or apps you use. You can turn it off in Settings.</string>
+    <string name="welcome_start">Get started</string>
+
+    <!-- ============================================================ notices on Home (why merging did not start) -->
+    <string name="main_notice_no_start">Merging did not start. Check that Wi-Fi or mobile data is on, then try again.</string>
+    <string name="main_notice_service_failed">NetMerge could not start merging. Please try again.</string>
+    <!-- Test scripts look for "needs the VPN permission" in this English text (ci/review.sh). -->
+    <string name="main_notice_vpn_refused">NetMerge needs the VPN permission to merge your networks. Tap the switch again and choose OK. If another VPN app is set to always on, turn that off first in Android\'s VPN settings.</string>
+    <string name="main_notice_vpn_not_shown">Android did not show the VPN permission. Please try again.</string>
+    <!-- short messages after sharing to "Download with NetMerge" -->
+    <string name="main_share_no_link">There is no web link to download in what was shared.</string>
+    <string name="main_download_running">A download is already running. Wait for it to finish or cancel it.</string>
+
+    <!-- ============================================================ the merging notification -->
+    <!-- the notification channel's name in Android's settings -->
+    <string name="merge_channel">Merging</string>
+    <string name="merge_notification_on">NetMerge is merging</string>
+    <string name="merge_notification_paused">NetMerge paused to save battery</string>
+    <string name="merge_stop">Stop</string>
+    <string name="merge_status_starting">Starting…</string>
+    <string name="merge_status_idle">Idle</string>
+    <!-- %1$d: the battery level now, %2$d: the level merging starts again at -->
+    <string name="merge_status_paused">Battery %1$d%%. Merging starts again at %2$d%%.</string>
+    <plurals name="merge_status_blocked">
+        <item quantity="one">%1$d ad blocked today</item>
+        <item quantity="other">%1$d ads blocked today</item>
+    </plurals>
+    <!-- why merging stopped by itself (shown on Home). %1$s: a processor type name (armeabi) -->
+    <string name="merge_problem_abi">NetMerge does not support this phone\'s processor type yet (%1$s).</string>
+    <string name="merge_problem_no_start">NetMerge could not start. Check that Wi-Fi or mobile data is on, then try again.</string>
+    <string name="merge_problem_revoked">Another VPN app took over, so NetMerge stopped.</string>
+
+    <!-- ============================================================ the quick settings tile (short) -->
+    <string name="tile_on">Merging</string>
+    <string name="tile_off">Off</string>
+
+    <!-- ============================================================ notifications that say something once -->
+    <!-- the notification channel's name in Android's settings -->
+    <string name="alert_channel">Updates and mobile data</string>
+    <!-- %1$s: the version (0.3.0) -->
+    <string name="alert_update_title">NetMerge %1$s is available</string>
+    <string name="alert_update_text">Tap to open NetMerge and download it. Your settings are kept.</string>
+    <!-- Test scripts look for this English title (ci/limit.sh). -->
+    <string name="alert_daily_limit_title">Daily mobile data limit reached</string>
+    <!-- %1$d: megabytes used today -->
+    <string name="alert_daily_limit_text">Merging used %1$d MB of mobile data today and now uses Wi-Fi only until midnight. You can change the limit in Settings.</string>
+    <string name="alert_monthly_limit_title">Monthly mobile data limit reached</string>
+    <!-- %1$d: the monthly limit in GB -->
+    <string name="alert_monthly_limit_text">Merging used the %1$d GB you allowed this month and now uses Wi-Fi only until your billing day. You can change the limit in Settings.</string>
+    <!-- %1$d: 75 or 90 -->
+    <string name="alert_monthly_warning_title">%1$d%% of your monthly mobile data limit used</string>
+    <!-- %1$s: gigabytes used (2.5), %2$d: the monthly limit in GB -->
+    <string name="alert_monthly_warning_text">Merging used %1$s of %2$d GB this month. At the limit it uses Wi-Fi only until your billing day.</string>
+    <!-- %1$d: megabytes used today -->
+    <string name="alert_data_used_title">Merging used %1$d MB of mobile data today</string>
+    <string name="alert_data_used_text">NetMerge sends part of your traffic over mobile data. To cap it, set a daily limit in Settings.</string>
+
+    <!-- ============================================================ the home-screen widget (MergeWidget.kt) -->
     <string name="widget_name">NetMerge</string>
     <string name="widget_description">Merging on or off, the speed now and the mobile data used</string>
     <string name="widget_status_on">Merging</string>

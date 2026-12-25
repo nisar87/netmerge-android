@@ -295,21 +295,21 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
      */
     fun summary(): String = buildString {
         for (kind in Kind.values()) {
-            val name = if (kind == Kind.WIFI) "Wi-Fi" else "Mobile data"
+            val name = ctx.getString(if (kind == Kind.WIFI) R.string.net_wifi else R.string.net_mobile)
             val n = networks[kind]
             if (n == null) {
-                appendLine("$name: not connected")
+                appendLine(ctx.getString(R.string.check_not_connected, name))
                 continue
             }
             val p = probe(n)
             appendLine(when {
-                p.ok && p.onNetwork -> "$name: works, answered in ${p.ms} ms"
-                p.ok -> "$name: answered in ${p.ms} ms, but through another network"
-                p.status > 0 -> "$name: connected, but the internet did not answer as expected (code ${p.status})"
-                else -> "$name: connected, but no internet"
+                p.ok && p.onNetwork -> ctx.getString(R.string.check_works, name, p.ms)
+                p.ok -> ctx.getString(R.string.check_other_network, name, p.ms)
+                p.status > 0 -> ctx.getString(R.string.check_unexpected, name, p.status)
+                else -> ctx.getString(R.string.check_no_internet, name)
             })
         }
-        append(if (vpnActive()) "Merging is on" else "Merging is off")
+        append(ctx.getString(if (vpnActive()) R.string.check_merging_on else R.string.check_merging_off))
     }.also { Log.i(TAG, it) }
 
     /** One line per network, with interface and addresses: for the phone's log (adb) only. */

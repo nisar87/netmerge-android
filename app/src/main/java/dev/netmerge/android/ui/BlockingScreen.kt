@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import dev.netmerge.android.R
 import androidx.compose.ui.unit.dp
 import dev.netmerge.android.Blocklists
 import dev.netmerge.android.EventLog
@@ -43,11 +45,11 @@ fun BlockingScreen(live: Live) {
 
     fun applyNow() = scope.launch {
         val n = withContext(Dispatchers.IO) { ctx.logged("load the block lists") { Blocklists.apply(ctx) } ?: 0 }
-        note = if (on) "%,d sites on the lists".format(n) else "Blocking is off"
+        note = if (on) ctx.resources.getQuantityString(R.plurals.blocking_sites_on_lists, n, "%,d".format(n)) else ctx.getString(R.string.blocking_off_note)
     }
     fun update(force: Boolean) {
         updating = true
-        note = "Downloading lists…"
+        note = ctx.getString(R.string.blocking_downloading)
         val app = ctx.applicationContext
         listWork.launch {
             EventLog.add(app, "ui: block lists update asked (${if (force) "all lists, by hand" else "a list turned on"})")
@@ -55,17 +57,17 @@ fun BlockingScreen(live: Live) {
             val n = app.logged("load the block lists") { Blocklists.apply(app) } ?: 0
             withContext(Dispatchers.Main) {
                 updating = false
-                note = if (!ok && force) "Could not download the lists; the ones on the phone stay in use"
-                    else if (Blocklists.on(app)) "%,d sites on the lists".format(n) else "Blocking is off"
+                note = if (!ok && force) app.getString(R.string.blocking_download_failed)
+                    else if (Blocklists.on(app)) app.resources.getQuantityString(R.plurals.blocking_sites_on_lists, n, "%,d".format(n)) else app.getString(R.string.blocking_off_note)
             }
         }
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp)) {
         item {
-            Text("Ad blocking", style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.blocking_title), style = MaterialTheme.typography.headlineMedium)
             Spacer(Modifier.height(4.dp))
-            Text("Ads, trackers and harmful sites are stopped for every app, while NetMerge is on.",
+            Text(stringResource(R.string.blocking_intro),
                 style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
             Spacer(Modifier.height(16.dp))
             Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer)) {
@@ -73,10 +75,11 @@ fun BlockingScreen(live: Live) {
                     Icon(Icons.Rounded.Shield, null, tint = if (on) Brand.Teal else scheme.outline, modifier = Modifier.size(36.dp))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Block ads & trackers", style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.blocking_switch), style = MaterialTheme.typography.titleMedium)
                         Text(
-                            if (!live.running) "Starts when NetMerge is on"
-                            else if (on) "%,d blocked of %,d look-ups".format(live.blocked, live.asked) else "Off",
+                            if (!live.running) stringResource(R.string.blocking_starts_when_on)
+                            else if (on) pluralText(R.plurals.blocking_blocked_of, live.asked.toQuantity(), "%,d".format(live.blocked), "%,d".format(live.asked))
+                            else stringResource(R.string.blocking_switch_off),
                             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                         )
                     }
@@ -84,7 +87,7 @@ fun BlockingScreen(live: Live) {
                 }
             }
             Spacer(Modifier.height(20.dp))
-            Text("Lists", style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.blocking_lists), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
         }
         items(Blocklists.packs) { p ->
@@ -93,11 +96,11 @@ fun BlockingScreen(live: Live) {
                 colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer)) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(p.name, style = MaterialTheme.typography.titleSmall)
-                        Text(p.about, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        Text(stringResource(p.name), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(p.about), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                         val t = Blocklists.updated(ctx, p.id)
                         if (checked) Text(
-                            if (t == 0L) "Not downloaded yet" else "Updated " + DateUtils.getRelativeTimeSpanString(t),
+                            if (t == 0L) stringResource(R.string.blocking_not_downloaded) else stringResource(R.string.blocking_updated, DateUtils.getRelativeTimeSpanString(t)),
                             style = MaterialTheme.typography.labelSmall, color = scheme.primary,
                         )
                     }
@@ -112,32 +115,32 @@ fun BlockingScreen(live: Live) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalButton(onClick = { update(true) }, enabled = on && !updating) {
-                    Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Update lists now")
+                    Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.blocking_update_now))
                 }
                 Spacer(Modifier.width(12.dp))
                 if (updating) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             }
             if (note.isNotEmpty()) Text(note, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
             Spacer(Modifier.height(20.dp))
-            Text("Recently blocked", style = MaterialTheme.typography.titleMedium)
-            Text("If an app or site stops working, allow what it needs.", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text(stringResource(R.string.blocking_recent), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.blocking_recent_hint), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
-            if (live.recent.isEmpty()) Text(if (live.running && on) "Nothing blocked yet" else "—",
+            if (live.recent.isEmpty()) Text(if (live.running && on) stringResource(R.string.blocking_nothing_yet) else "—",
                 style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         }
         items(live.recent.filter { it.first !in allowed }.take(30), key = { "r-" + it.first }) { (name, times) ->
-            NameRow(name, if (times == 1) "once" else "$times times", "Allow") {
+            NameRow(name, pluralText(R.plurals.blocking_times, times, times), stringResource(R.string.blocking_allow)) {
                 Blocklists.allow(ctx, name, true); allowed = Blocklists.allowed(ctx); applyNow()
             }
         }
         if (allowed.isNotEmpty()) {
             item {
                 Spacer(Modifier.height(20.dp))
-                Text("Always allowed", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.blocking_allowed), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
             }
             items(allowed.sorted(), key = { "a-$it" }) { name ->
-                NameRow(name, "never blocked", "Remove") {
+                NameRow(name, stringResource(R.string.blocking_never_blocked), stringResource(R.string.blocking_remove)) {
                     Blocklists.allow(ctx, name, false); allowed = Blocklists.allowed(ctx); applyNow()
                 }
             }
@@ -145,13 +148,15 @@ fun BlockingScreen(live: Live) {
         item {
             Spacer(Modifier.height(20.dp))
             Text(
-                "If Private DNS (Settings → Connections → More connection settings) is set to a specific provider, apps " +
-                    "ask that provider directly and ads are not blocked. \"Automatic\" or \"Off\" works.",
+                stringResource(R.string.blocking_private_dns),
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
             )
         }
     }
 }
+
+/** A count for a plural's form: Android picks the form from an Int. */
+private fun Long.toQuantity(): Int = if (this > Int.MAX_VALUE) Int.MAX_VALUE else toInt()
 
 @Composable
 private fun NameRow(name: String, detail: String, action: String, onAction: () -> Unit) {

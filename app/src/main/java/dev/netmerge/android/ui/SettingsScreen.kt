@@ -25,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import dev.netmerge.android.R
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import dev.netmerge.android.DualNetworks
@@ -58,19 +60,19 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
     LaunchedEffect(Unit) { excluded = Excluded.get(ctx).size }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineMedium)
+        Text(stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(16.dp))
 
-        Section("Mobile data")
+        Section(stringResource(R.string.settings_section_mobile))
         Group {
-            SwitchRow(Icons.Rounded.BatterySaver, "Only when it helps",
-                "Mobile data is let go after a quiet minute and comes back for big downloads. Saves battery; a download already running gains less.",
+            SwitchRow(Icons.Rounded.BatterySaver, stringResource(R.string.settings_on_demand),
+                stringResource(R.string.settings_on_demand_detail),
                 onDemand) { onDemand = it; Settings.setOnDemand(ctx, it) }
             HorizontalDivider(color = scheme.outlineVariant)
             var roaming by remember { mutableStateOf(Settings.roaming(ctx)) }
-            SwitchRow(Icons.Rounded.TravelExplore, "Use mobile data while roaming",
-                if (dev.netmerge.android.MergeVpnService.roamingNow) "Roaming now. Off: merging leaves mobile data alone abroad, where it can cost a lot."
-                else "Off: merging leaves mobile data alone abroad, where it can cost a lot.",
+            SwitchRow(Icons.Rounded.TravelExplore, stringResource(R.string.settings_roaming),
+                if (dev.netmerge.android.MergeVpnService.roamingNow) stringResource(R.string.settings_roaming_detail_now)
+                else stringResource(R.string.settings_roaming_detail),
                 roaming) { roaming = it; Settings.setRoaming(ctx, it) }
             HorizontalDivider(color = scheme.outlineVariant)
             Column(Modifier.padding(16.dp)) {
@@ -78,8 +80,8 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                     Icon(Icons.Rounded.DataUsage, null, tint = scheme.primary)
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Daily limit", style = MaterialTheme.typography.titleSmall)
-                        Text("Mobile data merging may use per day. Used today: ${mbText(live.mobileToday)}",
+                        Text(stringResource(R.string.settings_daily_limit), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.settings_daily_limit_detail, mbText(ctx, live.mobileToday)),
                             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                     }
                 }
@@ -87,7 +89,7 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (l in Settings.limits) {
                         FilterChip(selected = limit == l, onClick = { limit = l; Settings.setLimitMB(ctx, l) },
-                            label = { Text(if (l == 0) "None" else if (l < 1000) "$l MB" else "${l / 1000} GB") })
+                            label = { Text(if (l == 0) stringResource(R.string.settings_limit_none) else if (l < 1000) stringResource(R.string.unit_mb, l.toString()) else stringResource(R.string.unit_gb, (l / 1000).toString())) })
                     }
                 }
             }
@@ -97,9 +99,8 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                     Icon(Icons.Rounded.CalendarMonth, null, tint = scheme.primary)
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Monthly limit", style = MaterialTheme.typography.titleSmall)
-                        Text("Mobile data merging may use per billing month; you get a notice at 75% and 90%. " +
-                            "Used this month: ${mbText(live.mobileMonth)}",
+                        Text(stringResource(R.string.settings_monthly_limit), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.settings_monthly_limit_detail, mbText(ctx, live.mobileMonth)),
                             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                     }
                 }
@@ -107,31 +108,33 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (g in Settings.monthlyLimits) {
                         FilterChip(selected = monthly == g, onClick = { monthly = g; Settings.setMonthlyGB(ctx, g) },
-                            label = { Text(if (g == 0) "None" else "$g GB") })
+                            label = { Text(if (g == 0) stringResource(R.string.settings_limit_none) else stringResource(R.string.unit_gb, g.toString())) })
                     }
                 }
                 if (monthly > 0) {
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Plan starts again on day $billingDay of each month", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.settings_billing_day, billingDay), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        val earlier = stringResource(R.string.settings_billing_day_earlier)
+                        val later = stringResource(R.string.settings_billing_day_later)
                         TextButton(onClick = { billingDay = if (billingDay <= 1) 28 else billingDay - 1; Settings.setBillingDay(ctx, billingDay) },
-                            modifier = Modifier.semantics { contentDescription = "Earlier billing day" }) { Text("−") }
+                            modifier = Modifier.semantics { contentDescription = earlier }) { Text("−") }
                         TextButton(onClick = { billingDay = if (billingDay >= 28) 1 else billingDay + 1; Settings.setBillingDay(ctx, billingDay) },
-                            modifier = Modifier.semantics { contentDescription = "Later billing day" }) { Text("+") }
+                            modifier = Modifier.semantics { contentDescription = later }) { Text("+") }
                     }
                 }
             }
         }
 
-        Section("Battery")
+        Section(stringResource(R.string.settings_section_battery))
         Group {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.BatteryAlert, null, tint = scheme.primary)
                     Spacer(Modifier.width(14.dp))
                     Column {
-                        Text("Pause when battery is low", style = MaterialTheme.typography.titleSmall)
-                        Text("Merging stops at this level; apps keep using the phone's normal network.",
+                        Text(stringResource(R.string.settings_battery_stop), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.settings_battery_stop_detail),
                             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                     }
                 }
@@ -144,7 +147,7 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                                 batteryResume = Settings.batteryResumes.first { it >= l + 5 }; Settings.setBatteryResume(ctx, batteryResume)
                             }
                             batteryChanged()
-                        }, label = { Text(if (l == 0) "Never" else "$l%") })
+                        }, label = { Text(if (l == 0) stringResource(R.string.settings_battery_never) else stringResource(R.string.percent, l)) })
                     }
                 }
             }
@@ -155,8 +158,8 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                         Icon(Icons.Rounded.BatteryChargingFull, null, tint = scheme.primary)
                         Spacer(Modifier.width(14.dp))
                         Column {
-                            Text("Start again when charged to", style = MaterialTheme.typography.titleSmall)
-                            Text(if (live.paused) "Paused now: battery ${live.battery}%." else "Merging comes back by itself at this level.",
+                            Text(stringResource(R.string.settings_battery_resume), style = MaterialTheme.typography.titleSmall)
+                            Text(if (live.paused) stringResource(R.string.settings_battery_paused_now, live.battery) else stringResource(R.string.settings_battery_resume_detail),
                                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                         }
                     }
@@ -165,33 +168,34 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                         for (l in Settings.batteryResumes.filter { it >= batteryStop + 5 }) {
                             FilterChip(selected = batteryResume == l, onClick = {
                                 batteryResume = l; Settings.setBatteryResume(ctx, l); batteryChanged()
-                            }, label = { Text("$l%") })
+                            }, label = { Text(stringResource(R.string.percent, l)) })
                         }
                     }
                 }
             }
         }
 
-        Section("Start")
+        Section(stringResource(R.string.settings_section_start))
         Group {
-            NavRow(Icons.Rounded.PowerSettingsNew, "Start automatically",
-                "Opens Android's VPN settings: tap the gear next to NetMerge and turn on \"Always-on VPN\". NetMerge then starts with the phone.") {
+            NavRow(Icons.Rounded.PowerSettingsNew, stringResource(R.string.settings_always_on),
+                stringResource(R.string.settings_always_on_detail)) {
                 ctx.logged("open Android's VPN settings") { ctx.startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
         }
 
-        Section("Apps")
+        Section(stringResource(R.string.settings_section_apps))
         Group {
-            NavRow(Icons.Rounded.Apps, "Apps left out of merging",
-                if (excluded == 0) "None. Use it for apps that do not work with a VPN." else "$excluded app${if (excluded == 1) "" else "s"}",
+            NavRow(Icons.Rounded.Apps, stringResource(R.string.apps_title),
+                if (excluded == 0) stringResource(R.string.settings_apps_none) else pluralText(R.plurals.settings_apps_count, excluded, excluded),
                 openApps)
         }
 
-        Section("Check")
+        Section(stringResource(R.string.settings_section_check))
         Group {
-            NavRow(Icons.Rounded.NetworkCheck, "Check both networks",
-                check.ifEmpty { "Opens a connection on Wi-Fi and on mobile data and shows how fast each answers" }) {
-                check = "Checking…"
+            val checking = stringResource(R.string.settings_checking)
+            NavRow(Icons.Rounded.NetworkCheck, stringResource(R.string.settings_check),
+                check.ifEmpty { stringResource(R.string.settings_check_detail) }) {
+                check = checking
                 scope.launch {
                     check = withContext(Dispatchers.IO) {
                         val n = DualNetworks(ctx); n.start(); n.awaitBoth(15_000); val r = n.summary(); n.report(); n.stop(); r
@@ -200,47 +204,42 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
             }
         }
 
-        Section("Diagnostics")
+        Section(stringResource(R.string.settings_section_diagnostics))
         Group {
             var diag by remember { mutableStateOf(dev.netmerge.android.Diagnostics.enabled(ctx)) }
             val sent = dev.netmerge.android.Diagnostics.lastSent(ctx)
-            SwitchRow(Icons.Rounded.BugReport, "Send diagnostics",
-                "Helps fix bugs: NetMerge's own log (starts, stops, network changes, speeds; never the sites or apps " +
-                    "you use), settings, phone model and crashes, a few times a day on Wi-Fi." +
-                    if (diag && sent > 0) " Last sent " + android.text.format.DateUtils.getRelativeTimeSpanString(sent) + "." else "",
+            SwitchRow(Icons.Rounded.BugReport, stringResource(R.string.settings_diagnostics),
+                stringResource(R.string.settings_diagnostics_detail) +
+                    if (diag && sent > 0) " " + stringResource(R.string.settings_diagnostics_last_sent, android.text.format.DateUtils.getRelativeTimeSpanString(sent)) else "",
                 diag) { diag = it; dev.netmerge.android.Diagnostics.setEnabled(ctx, it) }
         }
 
-        Section("About")
+        Section(stringResource(R.string.settings_section_about))
         Group {
             Column(Modifier.padding(16.dp)) {
-                Text("How merging works", style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.settings_how_it_works), style = MaterialTheme.typography.titleSmall)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "NetMerge runs a VPN on the phone that sends each new connection out on Wi-Fi or mobile data, more " +
-                        "of them on the faster one. Downloads, app stores, browsers and streaming open many connections " +
-                        "and get faster; one single connection cannot be faster than one network. Mobile data used " +
-                        "while merging counts against your plan. Your traffic goes straight out on your own networks; with " +
-                        "diagnostics on, NetMerge also sends its own log (see above).",
+                    stringResource(R.string.settings_how_it_works_detail),
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
                 val v = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
-                Text("Version $v · made by Nisar Ahmad", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                Text(stringResource(R.string.settings_version, v), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
             }
             HorizontalDivider(color = scheme.outlineVariant)
             val newer = dev.netmerge.android.UpdateState.newer.value
-            NavRow(Icons.Rounded.SystemUpdate, if (newer != null) "Download NetMerge ${newer.name}" else "Check for updates",
-                dev.netmerge.android.UpdateState.status.value ?: "NetMerge also looks by itself once a day") {
+            NavRow(Icons.Rounded.SystemUpdate, if (newer != null) stringResource(R.string.settings_update_download, newer.name) else stringResource(R.string.settings_update_check),
+                dev.netmerge.android.UpdateState.status.value ?: stringResource(R.string.settings_update_detail)) {
                 if (newer != null) dev.netmerge.android.Updates.download(ctx, newer)
                 else scope.launch(kotlinx.coroutines.Dispatchers.IO) { dev.netmerge.android.UpdateState.run(ctx) }
             }
             HorizontalDivider(color = scheme.outlineVariant)
-            NavRow(Icons.Rounded.Public, "NetMerge for Android on the web", "nisarworks.com: news, help and new versions") {
+            NavRow(Icons.Rounded.Public, stringResource(R.string.settings_web), stringResource(R.string.settings_web_detail)) {
                 openWeb(ctx, "https://nisarworks.com/products/netmerge-android/")
             }
             HorizontalDivider(color = scheme.outlineVariant)
-            NavRow(Icons.Rounded.Apps, "More from Nisarworks", "NetMerge for Windows and other free tools") {
+            NavRow(Icons.Rounded.Apps, stringResource(R.string.settings_more), stringResource(R.string.settings_more_detail)) {
                 openWeb(ctx, "https://nisarworks.com/")
             }
         }
@@ -313,13 +312,13 @@ fun AppsScreen(onBack: () -> Unit) {
     }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-            Text("Apps left out of merging", style = MaterialTheme.typography.titleLarge)
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.apps_back)) }
+            Text(stringResource(R.string.apps_title), style = MaterialTheme.typography.titleLarge)
         }
-        Text("Ticked apps use the phone's normal network, as if NetMerge were off. Applies the next time merging starts.",
+        Text(stringResource(R.string.apps_intro),
             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp))
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(20.dp, 12.dp), singleLine = true,
-            placeholder = { Text("Search apps") }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(16.dp))
+            placeholder = { Text(stringResource(R.string.apps_search)) }, leadingIcon = { Icon(Icons.Rounded.Search, null) }, shape = RoundedCornerShape(16.dp))
         val list = apps
         if (list == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

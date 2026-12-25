@@ -66,6 +66,7 @@ class FastDownload(
         val mime: String = "",
         val secs: Double = 0.0,
         val shared: Int = 0,          // pieces whose back part another connection took over at the end
+        val cancelled: Boolean = false, // ended by Cancel (error then says so)
     ) {
         val percent: Int get() = if (size > 0) (done * 100 / size).toInt().coerceIn(0, 100) else -1
     }
@@ -73,7 +74,12 @@ class FastDownload(
     /** What the server said about the file (one small request). */
     data class Info(val size: Long, val ranges: Boolean, val validator: String?, val etag: String?, val name: String, val mime: String, val finalUrl: URL)
 
-    private class Fatal(msg: String) : Exception(msg)
+    /** Ends the download with a reason: [shown] in the phone's language for the screen, the message in English for the log. */
+    private inner class Fatal(id: Int, vararg args: Any) : Exception(english.getString(id, *args)) {
+        val shown: String = ctx.getString(id, *args)
+    }
+
+    private val english by lazy { ctx.english() }
 
     /** A piece of the file: bytes [pos, end) are still to come; end shrinks when another connection takes the back part. */
     private class Piece(start: Long, end: Long, var failedOn: DualNetworks.Kind? = null, var attempts: Int = 0) {
@@ -91,7 +97,7 @@ class FastDownload(
     }
 
     private val cancelled = AtomicBoolean(false)
-    @Volatile private var fatal: String? = null
+    @Volatile private var fatal: Fatal? = null
     private val conns = ConcurrentHashMap.newKeySet<HttpURLConnection>()
 
     fun cancel() {
@@ -104,7 +110,7 @@ class FastDownload(
     /** Runs the whole download on the calling thread; [report] is called about twice a second. */
     fun run(report: (State) -> Unit): State {
         val t0 = SystemClock.elapsedRealtime()
-        var st = State(running = true, phase = "Finding Wi-Fi and mobile data")
+        var st = State(running = true, phase = ctx.getString(R.string.download_phase_finding))
         report(st)
         val nets = DualNetworks(ctx)
         if (only != DualNetworks.Kind.WIFI) nets.start() else nets.hold(DualNetworks.Kind.WIFI, true)
@@ -112,8 +118,8 @@ class FastDownload(
         var pfd: ParcelFileDescriptor? = null
         try {
             nets.awaitStart(1_000, 10_000)
-            val first = pickFirst(nets) ?: throw Fatal("No network is connected")
-            st = st.copy(phase = "Asking the server about the file")
+            val first = pickFirst(nets) ?: throw Fatal(R.string.download_error_no_network)
+            st = st.copy(phase = ctx.getString(R.string.download_phase_asking))
             report(st)
             val info = probe(first.second)
             val mobileWhy = mobileRefusal(nets)
@@ -121,28 +127,28 @@ class FastDownload(
                 "pieces ${if (info.ranges) "yes" else "no (the server does not allow them)"}, " +
                 "first network ${first.first}, mobile data ${mobileWhy?.let { "not used ($it)" } ?: "allowed"}, " +
                 "merging ${if (MergeVpnService.running) "on" else "off"}")
-            if (info.size >= 0 && !enoughSpace(info.size)) throw Fatal("Not enough free space for this file")
+            if (info.size >= 0 && !enoughSpace(info.size)) throw Fatal(R.string.download_error_no_space)
             val (u, name) = createEntry(info.name, info.mime)
             uri = u
-            val fd = ctx.contentResolver.openFileDescriptor(u, "rw") ?: throw Fatal("Could not create the file in Downloads")
+            val fd = ctx.contentResolver.openFileDescriptor(u, "rw") ?: throw Fatal(R.string.download_error_create)
             pfd = fd
             val ch = FileOutputStream(fd.fileDescriptor).channel
-            st = st.copy(name = name, size = info.size, mime = info.mime, uri = u, phase = "Downloading")
+            st = st.copy(name = name, size = info.size, mime = info.mime, uri = u, phase = ctx.getString(R.string.download_phase_downloading))
             report(st)
             val oneStream = !info.ranges || info.size < 0 || info.size < SMALL
             val note = when {
-                !info.ranges || info.size < 0 -> "The server does not allow downloading in pieces, so this uses one network."
-                info.size < SMALL -> "A small file: one network is enough."
-                only == DualNetworks.Kind.WIFI -> "Wi-Fi only (asked for)."
-                mobileWhy != null && nets.network(DualNetworks.Kind.WIFI) != null -> "Wi-Fi only: $mobileWhy."
+                !info.ranges || info.size < 0 -> ctx.getString(R.string.download_note_no_pieces)
+                info.size < SMALL -> ctx.getString(R.string.download_note_small)
+                only == DualNetworks.Kind.WIFI -> ctx.getString(R.string.download_note_wifi_asked)
+                mobileWhy != null && nets.network(DualNetworks.Kind.WIFI) != null -> ctx.getString(R.string.download_note_wifi_only, refusalText(mobileWhy))
                 else -> null
             }
             st = st.copy(note = note)
             val result = if (oneStream) singleStream(info, first, ch, nets, st, t0, report) else pieces(info, ch, nets, st, t0, report)
-            if (cancelled.get()) throw Fatal("Cancelled")
-            fatal?.let { throw Fatal(it) }
+            if (cancelled.get()) throw Fatal(R.string.download_cancelled)
+            fatal?.let { throw it }
             ch.force(false)
-            if (info.size >= 0 && ch.size() != info.size) throw Fatal("The file came out at the wrong size")
+            if (info.size >= 0 && ch.size() != info.size) throw Fatal(R.string.download_error_wrong_size)
             runCatching { fd.close() }
             pfd = null
             val v = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
@@ -154,17 +160,17 @@ class FastDownload(
                 total / 1e6, secs, total * 8 / secs / 1e6,
                 if (total > 0) result.wifiBytes * 100 / total else 0, if (total > 0) result.mobileBytes * 100 / total else 0,
                 tailNote))
-            return result.copy(running = false, finished = true, ok = true, phase = "Downloaded", secs = secs, uri = u,
+            return result.copy(running = false, finished = true, ok = true, phase = ctx.getString(R.string.download_phase_done), secs = secs, uri = u,
                 mbps = total * 8 / secs / 1e6, shared = steals.get())
         } catch (e: Throwable) {
             if (e is VirtualMachineError) throw e
             val why = when {
-                cancelled.get() -> "Cancelled"
-                e is Fatal -> e.message ?: "Failed"
-                else -> "Failed (${e.javaClass.simpleName})"
+                cancelled.get() -> ctx.getString(R.string.download_cancelled)
+                e is Fatal -> e.shown
+                else -> ctx.getString(R.string.download_failed_kind, e.javaClass.simpleName)
             }
-            log(if (cancelled.get()) "cancelled" else "failed: ${if (e is Fatal) why else e.javaClass.simpleName}")
-            return st.copy(running = false, finished = true, ok = false, error = why, phase = why, uri = null,
+            log(if (cancelled.get()) "cancelled" else "failed: ${if (e is Fatal) e.message else e.javaClass.simpleName}")
+            return st.copy(running = false, finished = true, ok = false, error = why, phase = why, uri = null, cancelled = cancelled.get(),
                 secs = (SystemClock.elapsedRealtime() - t0) / 1000.0)
         } finally {
             runCatching { pfd?.close() }
@@ -212,6 +218,15 @@ class FastDownload(
         else -> null
     }
 
+    /** A refusal (mobileRefusal, English for the log) as the screen shows it. */
+    private fun refusalText(why: String): String = when {
+        why == "Wi-Fi only asked for" -> ctx.getString(R.string.download_refusal_wifi_only)
+        why.startsWith("roaming") -> ctx.getString(R.string.download_refusal_roaming)
+        why.startsWith("monthly") -> ctx.getString(R.string.download_refusal_monthly)
+        why.startsWith("daily") -> ctx.getString(R.string.download_refusal_daily)
+        else -> why
+    }
+
     private fun limitName(): String {
         val month = Settings.monthlyGB(ctx).toLong() * 1_000_000_000
         return if (month > 0 && Usage.mobileThisMonth(ctx, Settings.billingDay(ctx)) >= month) "monthly" else "daily"
@@ -240,16 +255,16 @@ class FastDownload(
     /** Size, whether pieces are allowed, the version (ETag / Last-Modified), name and type: GET bytes=0-0. */
     private fun probe(net: Network): Info {
         val u = runCatching { URL(url) }.getOrNull()?.takeIf { it.protocol == "http" || it.protocol == "https" }
-            ?: throw Fatal("Not a web link")
+            ?: throw Fatal(R.string.download_error_not_link)
         var c: HttpURLConnection? = null
         try {
             c = open(net, u, "bytes=0-0", null)
             val code = try { c.responseCode } catch (e: IOException) {
                 if (cancelled.get()) throw e
-                throw Fatal("The server could not be reached (${e.javaClass.simpleName})")
+                throw Fatal(R.string.download_error_unreachable, e.javaClass.simpleName)
             }
             log("server answered ${code}")
-            if (code !in 200..299) throw Fatal("The server answered with code $code")
+            if (code !in 200..299) throw Fatal(R.string.download_error_code, code)
             val total = c.getHeaderField("Content-Range")?.substringAfter('/', "")?.trim()?.toLongOrNull()
             val ranges = code == 206 && total != null
             val size = if (ranges) total!! else c.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
@@ -277,7 +292,7 @@ class FastDownload(
             try {
                 val c = open(net, info.finalUrl, null, null)
                 try {
-                    if (c.responseCode !in 200..299) throw Fatal("The server answered with code ${c.responseCode}")
+                    if (c.responseCode !in 200..299) throw Fatal(R.string.download_error_code, c.responseCode)
                     val buf = ByteArray(64 shl 10)
                     c.inputStream.use { inp ->
                         var pos = 0L
@@ -289,7 +304,7 @@ class FastDownload(
                             got.addAndGet(n.toLong())
                         }
                     }
-                    if (info.size >= 0 && got.get() != info.size && !cancelled.get()) throw Fatal("The download ended early")
+                    if (info.size >= 0 && got.get() != info.size && !cancelled.get()) throw Fatal(R.string.download_error_ended_early)
                 } finally { close(c) }
             } catch (e: Throwable) { err = e }
         }
@@ -304,7 +319,7 @@ class FastDownload(
                 mobileBytes = if (kind == DualNetworks.Kind.MOBILE) g else 0)
             report(st)
         }
-        err?.let { e -> if (!cancelled.get()) throw if (e is Fatal) e else Fatal("The download failed (${e.javaClass.simpleName})") }
+        err?.let { e -> if (!cancelled.get()) throw if (e is Fatal) e else Fatal(R.string.download_error_failed_kind, e.javaClass.simpleName) }
         if (info.size < 0) log("single stream of unknown size: %.1f MB".format(got.get() / 1e6))
         return st.copy(done = got.get())
     }
@@ -353,7 +368,7 @@ class FastDownload(
             if (workers.values.all { it.get() == 0 } && !hasWork()) break
             if (workers.values.all { it.get() == 0 } && DualNetworks.Kind.values().none { k ->
                     (only == null || k == only) && failures[k]!!.get() < MAX_FAILURES && nets.network(k) != null }) {
-                if (SystemClock.elapsedRealtime() - t0 > 30_000) { fatal = "Lost the connection to the server"; break }
+                if (SystemClock.elapsedRealtime() - t0 > 30_000) { fatal = Fatal(R.string.download_error_lost); break }
             }
             Thread.sleep(500)
             // mobile data that Wi-Fi is also there for counts against the limits, like merging's
@@ -364,14 +379,14 @@ class FastDownload(
                 mobileRefusal(nets)?.let { why ->
                     mobileOff = why
                     log("mobile data left off from here: ${if (why.contains("limit")) why else "roaming"}")
-                    st = st.copy(note = "Wi-Fi only from here: $why.")
+                    st = st.copy(note = ctx.getString(R.string.download_note_wifi_only_from_here, refusalText(why)))
                 }
             }
             if (!told && mobileOff == null && only == null && workers[DualNetworks.Kind.MOBILE]!!.get() == 0 &&
                 SystemClock.elapsedRealtime() > mobileWaitUntil) {
                 told = true
                 log("mobile data did not come up: Wi-Fi alone")
-                st = st.copy(note = "Mobile data is not available, so this uses Wi-Fi alone.")
+                st = st.copy(note = ctx.getString(R.string.download_note_no_mobile))
             }
             val w = perNet[DualNetworks.Kind.WIFI]!!.get()
             st = st.copy(done = written.get(), mbps = speed.mbps(w + m), wifiBytes = w, mobileBytes = m)
@@ -381,7 +396,7 @@ class FastDownload(
         threads.forEach { it.join(20_000) }
         val m = perNet[DualNetworks.Kind.MOBILE]!!.get()
         if (nets.network(DualNetworks.Kind.WIFI) != null) Usage.add(ctx, m - counted)
-        if (fatal == null && !cancelled.get() && written.get() != size) fatal = "The download did not finish (the networks failed)"
+        if (fatal == null && !cancelled.get() && written.get() != size) fatal = Fatal(R.string.download_error_not_finished)
         val tail = if (tailFrom > 0) (SystemClock.elapsedRealtime() - tailFrom) / 1000.0 else 0.0
         tailNote = ", last part %.1f s, %d pieces shared at the end, %d retried".format(tail, steals.get(), retries.get())
         return st.copy(done = written.get(), wifiBytes = perNet[DualNetworks.Kind.WIFI]!!.get(), mobileBytes = m)
@@ -474,14 +489,14 @@ class FastDownload(
                 try {
                     c = open(net, info.finalUrl, "bytes=${p.pos}-${p.end - 1}", info.validator)
                     val code = c.responseCode
-                    if (code == 200) throw Fatal("The file changed on the server while downloading")
+                    if (code == 200) throw Fatal(R.string.download_error_changed)
                     if (code != 206) throw HttpCode(code)
                     // the piece asked for, of the same file
                     val cr = c.getHeaderField("Content-Range") ?: throw HttpCode(-1)
                     val m = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""").find(cr) ?: throw HttpCode(-1)
                     if (m.groupValues[1].toLong() != p.pos) throw HttpCode(-2)
-                    m.groupValues[3].toLongOrNull()?.let { if (it != size) throw Fatal("The file changed on the server while downloading") }
-                    if (info.etag != null) c.getHeaderField("ETag")?.let { if (it != info.etag) throw Fatal("The file changed on the server while downloading") }
+                    m.groupValues[3].toLongOrNull()?.let { if (it != size) throw Fatal(R.string.download_error_changed) }
+                    if (info.etag != null) c.getHeaderField("ETag")?.let { if (it != info.etag) throw Fatal(R.string.download_error_changed) }
                     myWait = (SystemClock.elapsedRealtime() - p.askedAt).coerceIn(50, 5_000)
                     val paceFrom = SystemClock.elapsedRealtime()
                     var paced = 0L
@@ -513,7 +528,7 @@ class FastDownload(
                     failedInRow = 0
                 } catch (e: Throwable) {
                     if (e is VirtualMachineError) throw e
-                    if (e is Fatal) { if (fatal == null) fatal = e.message; break }
+                    if (e is Fatal) { if (fatal == null) fatal = e; break }
                     if (cancelled.get()) break
                     failedInRow++
                     val f = failures[k]!!.addAndGet(if (e is HttpCode) 3 else 1)
@@ -527,7 +542,7 @@ class FastDownload(
                             p.failedOn = k
                             p.attempts++
                             p.firstByteAt = 0; p.gotSinceFirst = 0
-                            if (p.attempts > MAX_ATTEMPTS) { if (fatal == null) fatal = "The server kept failing" }
+                            if (p.attempts > MAX_ATTEMPTS) { if (fatal == null) fatal = Fatal(R.string.download_error_server_failing) }
                             else { queue.addFirst(p); retries.incrementAndGet() }
                         }
                     }
@@ -568,7 +583,7 @@ class FastDownload(
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val u = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)
-            ?: throw Fatal("Could not create the file in Downloads")
+            ?: throw Fatal(R.string.download_error_create)
         val real = runCatching {
             ctx.contentResolver.query(u, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                 if (c.moveToFirst()) c.getString(0) else null

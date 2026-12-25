@@ -28,6 +28,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import dev.netmerge.android.R
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -49,18 +52,18 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
         val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp /
             androidx.compose.ui.platform.LocalDensity.current.fontScale < 330
         @Composable fun header(m: Modifier) = Column(m) {
-                Text("NetMerge", style = MaterialTheme.typography.headlineMedium, maxLines = 1)
+                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium, maxLines = 1)
                 Text(
                     when {
-                        starting -> "Starting…"
-                        live.paused -> "Paused to save battery (${live.battery}%). Starts again at ${live.resumeAt}%."
-                        live.running -> "Wi-Fi and mobile data working together"
-                        live.nets.all { it.connected } -> "Wi-Fi and mobile data are ready"
-                        live.nets.none { it.connected } -> "No network"
+                        starting -> stringResource(R.string.home_status_starting)
+                        live.paused -> stringResource(R.string.home_status_paused, live.battery, live.resumeAt)
+                        live.running -> stringResource(R.string.home_status_running)
+                        live.nets.all { it.connected } -> stringResource(R.string.home_status_ready)
+                        live.nets.none { it.connected } -> stringResource(R.string.home_status_no_network)
                         // mobile data asleep while on Wi-Fi (most phones): merging wakes it
-                        live.nets[0].connected && live.mobileDataOn -> "Ready: merging wakes mobile data"
-                        live.nets[0].connected -> "Turn on mobile data to merge"
-                        else -> "Connect to Wi-Fi to merge"
+                        live.nets[0].connected && live.mobileDataOn -> stringResource(R.string.home_status_ready_wakes_mobile)
+                        live.nets[0].connected -> stringResource(R.string.home_status_turn_on_mobile)
+                        else -> stringResource(R.string.home_status_connect_wifi)
                     },
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
                 )
@@ -84,11 +87,11 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Speed, null, tint = scheme.onSecondaryContainer)
                         Spacer(Modifier.width(10.dp))
-                        Text("Speed test: ${test.phase}", style = MaterialTheme.typography.titleSmall, color = scheme.onSecondaryContainer, modifier = Modifier.weight(1f))
-                        if (test.now > 0) Text("${speedText(test.now)} Mbps", style = MaterialTheme.typography.titleSmall.merge(Numbers), color = scheme.onSecondaryContainer)
+                        Text(stringResource(R.string.home_speed_test_running, speedPhaseText(test.phase)), style = MaterialTheme.typography.titleSmall, color = scheme.onSecondaryContainer, modifier = Modifier.weight(1f))
+                        if (test.now > 0) Text(stringResource(R.string.unit_mbps, speedText(test.now)), style = MaterialTheme.typography.titleSmall.merge(Numbers), color = scheme.onSecondaryContainer)
                     }
                     LinearProgressIndicator(progress = { test.progress }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp), drawStopIndicator = {})
-                    Text("It tests each network on its own, outside merging, so the dial below does not count it. Tap to watch it.",
+                    Text(stringResource(R.string.home_speed_test_note),
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSecondaryContainer, modifier = Modifier.padding(top = 6.dp))
                 }
             }
@@ -103,15 +106,15 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.SystemUpdate, null, tint = scheme.onPrimaryContainer)
                         Spacer(Modifier.width(10.dp))
-                        Text("NetMerge ${newer.name} is ready" + if (newer.beta) " (beta)" else "",
+                        Text(stringResource(if (newer.beta) R.string.home_update_ready_beta else R.string.home_update_ready, newer.name),
                             style = MaterialTheme.typography.titleSmall, color = scheme.onPrimaryContainer)
                     }
-                    Text("Download opens it in your browser; tap the download to install it over this version. Your settings stay.",
+                    Text(stringResource(R.string.home_update_note),
                         style = MaterialTheme.typography.bodySmall, color = scheme.onPrimaryContainer, modifier = Modifier.padding(top = 4.dp))
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { dev.netmerge.android.UpdateState.dismissed.value = true }) { Text("Later") }
+                        TextButton(onClick = { dev.netmerge.android.UpdateState.dismissed.value = true }) { Text(stringResource(R.string.home_update_later)) }
                         Spacer(Modifier.width(8.dp))
-                        Button(onClick = { dev.netmerge.android.Updates.download(ctx, newer) }) { Text("Download") }
+                        Button(onClick = { dev.netmerge.android.Updates.download(ctx, newer) }) { Text(stringResource(R.string.home_update_download)) }
                     }
                 }
             }
@@ -135,13 +138,13 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
                     mbps = if (live.running) live.totalDown else null, max = max,
                     segments = if (live.running) listOf(Segment(live.nets[0].part.toFloat(), wifiColor), Segment(live.nets[1].part.toFloat(), mobileColor)) else emptyList(),
                     needle = scheme.onSurface, modifier = Modifier.fillMaxWidth(0.92f),
-                    description = if (live.running) "Combined download ${speedText(live.totalDown)} Mbps. " +
-                        "Wi-Fi ${(live.nets[0].part * 100).toInt()}%, mobile data ${(live.nets[1].part * 100).toInt()}% of the traffic."
-                        else "Combined download: not merging",
+                    description = if (live.running) stringResource(R.string.home_dial_description, speedText(live.totalDown),
+                        (live.nets[0].part * 100).toInt(), (live.nets[1].part * 100).toInt())
+                        else stringResource(R.string.home_dial_description_off),
                 )
                 // what the inner ring's colours mean
                 if (live.running) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clearAndSetSemantics { }) {
-                    for ((name, c) in listOf("Wi-Fi" to wifiColor, "Mobile data" to mobileColor)) {
+                    for ((name, c) in listOf(stringResource(R.string.net_wifi) to wifiColor, stringResource(R.string.net_mobile) to mobileColor)) {
                         Box(Modifier.size(8.dp).clip(CircleShape).background(c))
                         Spacer(Modifier.width(6.dp))
                         Text(name, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
@@ -150,21 +153,21 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
                 }
                 Text(
                     when {
-                        starting -> "Starting"
-                        live.paused -> "Paused"
-                        !live.running -> "Off"
-                        live.totalMbps < 0.1 -> "Idle"
-                        live.totalUp > live.totalDown -> "Uploading"
-                        else -> "Downloading"
+                        starting -> stringResource(R.string.home_dial_starting)
+                        live.paused -> stringResource(R.string.home_dial_paused)
+                        !live.running -> stringResource(R.string.home_dial_off)
+                        live.totalMbps < 0.1 -> stringResource(R.string.home_dial_idle)
+                        live.totalUp > live.totalDown -> stringResource(R.string.home_dial_uploading)
+                        else -> stringResource(R.string.home_dial_downloading)
                     },
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text("scale 0–${max.toInt()} Mbps", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                Text(stringResource(R.string.home_dial_scale, max.toInt()), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 if (!on) {
                     Spacer(Modifier.height(12.dp))
                     Button(onClick = onToggle, modifier = Modifier.fillMaxWidth(0.8f).height(52.dp)) {
                         Icon(Icons.Rounded.PowerSettingsNew, null); Spacer(Modifier.width(8.dp))
-                        Text("Start merging", style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.home_start_merging), style = MaterialTheme.typography.titleMedium)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -172,13 +175,15 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
         }
         Spacer(Modifier.height(12.dp))
         // the numbers, two to a row
+        val ctx = LocalContext.current
         val tiles = listOf(
-            Triple(Icons.Rounded.ArrowUpward, "Upload", (if (live.running) speedText(live.totalUp) else "—") to "Mbps · combined, right now"),
-            Triple(Icons.Rounded.Speed, "Peak speed", (if (live.running) speedText(live.peak) else "—") to "Mbps · since merging started"),
-            Triple(Icons.Rounded.Download, "Downloaded", (if (live.running) mbText(live.sessionBytes) else "—") to "all networks, since merging started"),
-            Triple(Icons.Rounded.Schedule, "Running for", (if (live.running) durationText(live.runningSecs) else "—") to "${live.nets.count { it.inMerge }} of 2 networks in use"),
-            Triple(Icons.Rounded.DataUsage, "Mobile data today", mbText(live.mobileToday) to (if (live.overLimit) "${live.overWhich ?: "daily"} limit reached" else "used by merging")),
-            Triple(Icons.Rounded.Shield, "Ads blocked today", (if (live.blockOn) "%,d".format(live.blockedToday) else "Off") to "ads & trackers"),
+            Triple(Icons.Rounded.ArrowUpward, stringResource(R.string.home_tile_upload), (if (live.running) speedText(live.totalUp) else "—") to stringResource(R.string.home_tile_upload_caption)),
+            Triple(Icons.Rounded.Speed, stringResource(R.string.home_tile_peak), (if (live.running) speedText(live.peak) else "—") to stringResource(R.string.home_tile_peak_caption)),
+            Triple(Icons.Rounded.Download, stringResource(R.string.home_tile_downloaded), (if (live.running) mbText(ctx, live.sessionBytes) else "—") to stringResource(R.string.home_tile_downloaded_caption)),
+            Triple(Icons.Rounded.Schedule, stringResource(R.string.home_tile_running), (if (live.running) durationText(ctx, live.runningSecs) else "—") to stringResource(R.string.home_tile_running_caption, live.nets.count { it.inMerge }, 2)),
+            Triple(Icons.Rounded.DataUsage, stringResource(R.string.home_tile_mobile_today), mbText(ctx, live.mobileToday) to (if (!live.overLimit) stringResource(R.string.home_tile_mobile_today_caption)
+                else if (live.overWhich == "monthly") stringResource(R.string.home_tile_monthly_limit_reached) else stringResource(R.string.home_tile_daily_limit_reached))),
+            Triple(Icons.Rounded.Shield, stringResource(R.string.home_tile_blocked), (if (live.blockOn) "%,d".format(live.blockedToday) else stringResource(R.string.home_tile_blocked_off)) to stringResource(R.string.home_tile_blocked_caption)),
         )
         for (pair in tiles.chunked(2)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -186,8 +191,8 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
             }
             Spacer(Modifier.height(12.dp))
         }
-        Text("Your networks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
-        Text("Live speed of each network, last 60 seconds", style = MaterialTheme.typography.bodySmall,
+        Text(stringResource(R.string.home_networks_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+        Text(stringResource(R.string.home_networks_subtitle), style = MaterialTheme.typography.bodySmall,
             color = scheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp))
         for (n in live.nets) {
             NetworkCard(n, live.running, n.name == "mobile" && live.mobileDataOn, live.netHistory[n.name] ?: emptyList(),
@@ -199,34 +204,40 @@ fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest
     }
 }
 
-fun durationText(s: Long): String = when {
-    s < 60 -> "${s}s"
-    s < 3600 -> "${s / 60}m ${s % 60}s"
-    else -> "${s / 3600}h ${s % 3600 / 60}m"
+fun durationText(ctx: android.content.Context, s: Long): String = when {
+    s < 60 -> ctx.getString(R.string.duration_s, s)
+    s < 3600 -> ctx.getString(R.string.duration_m_s, s / 60, s % 60)
+    else -> ctx.getString(R.string.duration_h_m, s / 3600, s % 3600 / 60)
 }
 
 /** The merging switch, as on the desktop app: a pill with the state and a switch. */
 @Composable
 private fun MergeSwitch(on: Boolean, busy: Boolean, paused: Boolean, onToggle: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val starting = stringResource(R.string.home_switch_said_starting)
+    val pausedSaid = stringResource(R.string.home_switch_said_paused)
+    val onSaid = stringResource(R.string.home_switch_said_on)
+    val offSaid = stringResource(R.string.home_switch_said_off)
+    val stopLabel = stringResource(R.string.home_switch_action_stop)
+    val startLabel = stringResource(R.string.home_switch_action_start)
     val bg by animateColorAsState(if (on && !paused) Brand.Teal.copy(alpha = 0.16f) else scheme.surfaceContainerHigh, tween(300), label = "pill")
     Row(
         Modifier.clip(RoundedCornerShape(50)).background(bg).clickable(onClick = onToggle).padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
             // one item for TalkBack: what it is now and what a tap does
             .clearAndSetSemantics {
                 contentDescription = when {
-                    busy -> "Merging is starting"
-                    paused -> "Merging is paused to save battery"
-                    on -> "Merging is on"
-                    else -> "Merging is off"
+                    busy -> starting
+                    paused -> pausedSaid
+                    on -> onSaid
+                    else -> offSaid
                 }
                 // TalkBack: "double-tap to stop merging"
-                onClick(label = if (on) "stop merging" else "start merging") { onToggle(); true }
+                onClick(label = if (on) stopLabel else startLabel) { onToggle(); true }
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // paused (battery): the service still runs, so the switch stays on (a tap stops it), but nothing is merged
-        Text(if (busy) "Starting" else if (paused) "Paused" else if (on) "Merging on" else "Merging off", style = MaterialTheme.typography.labelLarge,
+        Text(stringResource(if (busy) R.string.home_switch_starting else if (paused) R.string.home_switch_paused else if (on) R.string.home_switch_on else R.string.home_switch_off), style = MaterialTheme.typography.labelLarge,
             color = if (on && !paused) scheme.secondary else scheme.onSurfaceVariant)
         Spacer(Modifier.width(8.dp))
         Switch(checked = on, onCheckedChange = { onToggle() },
@@ -300,21 +311,21 @@ private fun NetworkCard(n: NetLive, running: Boolean, onButAsleep: Boolean, hist
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(if (n.name == "wifi") "Wi-Fi" else "Mobile data", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(if (n.name == "wifi") R.string.net_wifi else R.string.net_mobile), style = MaterialTheme.typography.titleMedium)
                     if (n.name == "mobile" && n.connected && (kind != null || signal >= 0)) {
-                        Text(listOfNotNull(kind, if (signal >= 0) "signal $signal/4" else null).joinToString(" · "),
+                        Text(listOfNotNull(kind, if (signal >= 0) stringResource(R.string.home_net_signal, signal) else null).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                     }
                 }
                 // grey states in onSurfaceVariant: outline is a border colour, and as text it was hard to read
                 // (light #C3CAD4 or dark #3A414D on the card, well under 3:1)
                 val (label, dot) = when {
-                    !n.connected && onButAsleep -> "Asleep" to scheme.onSurfaceVariant
-                    !n.connected -> "Not connected" to scheme.error
-                    !running -> "Online" to color
-                    !n.inMerge -> "Online · not in use" to scheme.onSurfaceVariant
-                    n.mbps < 0.1 -> "Online · idle" to color
-                    else -> "Merging" to color
+                    !n.connected && onButAsleep -> stringResource(R.string.home_net_asleep) to scheme.onSurfaceVariant
+                    !n.connected -> stringResource(R.string.home_net_not_connected) to scheme.error
+                    !running -> stringResource(R.string.home_net_online) to color
+                    !n.inMerge -> stringResource(R.string.home_net_not_in_use) to scheme.onSurfaceVariant
+                    n.mbps < 0.1 -> stringResource(R.string.home_net_idle) to color
+                    else -> stringResource(R.string.home_net_merging) to color
                 }
                 Row(Modifier.clip(RoundedCornerShape(50)).background(dot.copy(alpha = 0.12f)).padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -324,30 +335,30 @@ private fun NetworkCard(n: NetLive, running: Boolean, onButAsleep: Boolean, hist
                 }
             }
             if (!n.connected && onButAsleep) {
-                Text("Mobile data is on; the phone keeps it asleep while Wi-Fi is used. Merging wakes it.",
+                Text(stringResource(R.string.home_net_asleep_note),
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             }
             if (n.name == "mobile" && running && n.inMerge) {
                 // the phone's top bar shows the main connection's sign (Wi-Fi): owners asked why 4G was missing there
-                Text("Your phone's top bar may not show ${kind ?: "4G"} while Wi-Fi is on: Android shows only its main connection there. The speed below is mobile data in use.",
+                Text(stringResource(R.string.home_net_top_bar_note, kind ?: "4G"),
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
             }
             if (running && n.inMerge) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(speedText(n.down), style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace))
-                    Text(" Mbps", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+                    Text(" " + stringResource(R.string.unit_mbps_alone), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
                     Spacer(Modifier.weight(1f))
-                    Icon(Icons.Rounded.ArrowUpward, "Upload", tint = scheme.onSurfaceVariant, modifier = Modifier.size(14.dp).padding(bottom = 2.dp))
-                    Text(speedText(n.up) + " Mbps", style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    Icon(Icons.Rounded.ArrowUpward, stringResource(R.string.home_tile_upload), tint = scheme.onSurfaceVariant, modifier = Modifier.size(14.dp).padding(bottom = 2.dp))
+                    Text(stringResource(R.string.unit_mbps, speedText(n.up)), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = scheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
                 }
                 Spacer(Modifier.height(6.dp))
                 Sparkline(history, emptyList(), Modifier.fillMaxWidth().height(44.dp), color)
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Share of traffic", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                    Text("${(n.part * 100).toInt()}%", style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace))
+                    Text(stringResource(R.string.home_net_share), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.percent, (n.part * 100).toInt()), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace))
                 }
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
@@ -363,7 +374,8 @@ private fun NetworkCard(n: NetLive, running: Boolean, onButAsleep: Boolean, hist
 /** Four bars, the first [level] of them filled (the mobile network's signal, 0-4). */
 @Composable
 private fun SignalBars(level: Int, on: Color, off: Color) {
-    Row(Modifier.size(20.dp).semantics { contentDescription = "Signal $level of 4 bars" },
+    val said = stringResource(R.string.home_net_signal_said, level)
+    Row(Modifier.size(20.dp).semantics { contentDescription = said },
         horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
         for (i in 1..4) {
             Box(Modifier.width(3.5.dp).height((4 + 4 * i).dp).clip(RoundedCornerShape(1.dp)).background(if (i <= level) on else off))

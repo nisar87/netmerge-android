@@ -68,3 +68,13 @@ val Numbers = TextStyle(fontFeatureSettings = "tnum")
 fun NetMergeTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, typography = Type, content = content)
 }
+
+/**
+ * A plural text (res/values/strings.xml, <plurals>) in the phone's language: the form for [count], filled with [args].
+ * (Compose's pluralStringResource needed an opt-in in some versions.)
+ */
+@androidx.compose.runtime.Composable
+fun pluralText(@androidx.annotation.PluralsRes id: Int, count: Int, vararg args: Any): String {
+    androidx.compose.ui.platform.LocalConfiguration.current // read again when the language changes
+    return androidx.compose.ui.platform.LocalContext.current.resources.getQuantityString(id, count, *args)
+}

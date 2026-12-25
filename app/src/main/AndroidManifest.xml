@@ -22,7 +22,8 @@
     </queries>
 
     <application
-        android:label="NetMerge"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:usesCleartextTraffic="true">
@@ -42,7 +43,7 @@
         <activity-alias
             android:name=".ShareDownload"
             android:targetActivity=".MainActivity"
-            android:label="Download with NetMerge"
+            android:label="@string/share_download_label"
             android:icon="@mipmap/ic_launcher"
             android:exported="true">
             <intent-filter>
@@ -70,7 +71,7 @@
             android:name=".MergeTileService"
             android:exported="true"
             android:icon="@drawable/ic_merge"
-            android:label="NetMerge"
+            android:label="@string/app_name"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

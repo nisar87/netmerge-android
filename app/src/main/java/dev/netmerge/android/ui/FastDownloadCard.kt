@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import dev.netmerge.android.R
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,7 +38,7 @@ fun FastDownloadCard() {
     var problem by remember { mutableStateOf<String?>(null) }
     fun go() {
         val l = FastDownload.findLink(link.trim())
-        if (l == null) { problem = "Paste a link that starts with http:// or https://"; return }
+        if (l == null) { problem = ctx.getString(R.string.download_paste_link); return }
         problem = null
         if (FastDownloads.start(ctx, l)) link = ""
     }
@@ -45,11 +47,10 @@ fun FastDownloadCard() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Download, null, tint = scheme.primary, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Fast download", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.download_title), style = MaterialTheme.typography.titleMedium)
             }
             Text(
-                "One big file over Wi-Fi and mobile data at the same time, saved to Downloads. You can also share a link " +
-                    "from any app to \"Download with NetMerge\".",
+                stringResource(R.string.download_intro),
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
             )
             Spacer(Modifier.height(12.dp))
@@ -61,39 +62,40 @@ fun FastDownloadCard() {
                 else LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)))
                 Spacer(Modifier.height(8.dp))
                 if (s.done > 0) {
-                    Text(DownloadService.statusLine(s) + (if (s.size > 0) " of ${DownloadService.sizeText(s.size)}" else ""),
+                    Text(if (s.size > 0) stringResource(R.string.download_status_of, DownloadService.statusLine(ctx, s), DownloadService.sizeText(ctx, s.size))
+                        else DownloadService.statusLine(ctx, s),
                         style = MaterialTheme.typography.bodyMedium.merge(Numbers))
                     Split(s)
                 }
                 s.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp)) }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { FastDownloads.cancel(ctx) }) {
-                    Icon(Icons.Rounded.Close, null); Spacer(Modifier.width(6.dp)); Text("Cancel")
+                    Icon(Icons.Rounded.Close, null); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.download_cancel))
                 }
             } else {
             if (s.finished) {
                 if (s.ok) {
-                    Text("Downloaded ${s.name}", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(stringResource(R.string.download_done, s.name), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val total = s.wifiBytes + s.mobileBytes
-                    Text("%s in %.0f s, %.1f Mbps".format(DownloadService.sizeText(s.size.coerceAtLeast(s.done)), s.secs, s.mbps),
+                    Text(DownloadService.resultLine(ctx, s),
                         style = MaterialTheme.typography.bodyMedium.merge(Numbers))
                     if (total > 0) Split(s)
                     s.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)) }
                     s.uri?.let { u ->
-                        TextButton(onClick = { FastDownloads.open(ctx, u, s.mime) }) { Text("Open") }
+                        TextButton(onClick = { FastDownloads.open(ctx, u, s.mime) }) { Text(stringResource(R.string.download_open)) }
                     }
-                } else if (s.error != "Cancelled") {
+                } else if (!s.cancelled) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.ErrorOutline, null, tint = scheme.error, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(s.error ?: "The download failed", style = MaterialTheme.typography.bodyMedium, color = scheme.error)
+                        Text(s.error ?: stringResource(R.string.download_failed_generic), style = MaterialTheme.typography.bodyMedium, color = scheme.error)
                     }
                 }
                 Spacer(Modifier.height(8.dp))
             }
             OutlinedTextField(
                 value = link, onValueChange = { link = it; problem = null },
-                label = { Text("Link to a file") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.download_link_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 isError = problem != null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { go() }),
@@ -101,7 +103,7 @@ fun FastDownloadCard() {
             problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.error, modifier = Modifier.padding(top = 4.dp)) }
             Spacer(Modifier.height(8.dp))
             Button(onClick = { go() }, enabled = link.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(Icons.Rounded.Download, null); Spacer(Modifier.width(8.dp)); Text("Download")
+                Icon(Icons.Rounded.Download, null); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.download_button))
             }
             }
         }
@@ -112,12 +114,13 @@ fun FastDownloadCard() {
 @Composable
 private fun Split(s: FastDownload.State) {
     val scheme = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
     val total = (s.wifiBytes + s.mobileBytes).coerceAtLeast(1)
     val wifi = s.wifiBytes.toFloat() / total
     Row(Modifier.padding(top = 6.dp).fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(scheme.surfaceContainerHighest)) {
         if (wifi > 0f) Box(Modifier.fillMaxHeight().weight(wifi).background(scheme.primary))
         if (wifi < 1f) Box(Modifier.fillMaxHeight().weight(1f - wifi).background(Brand.Amber))
     }
-    Text("Wi-Fi ${DownloadService.sizeText(s.wifiBytes)} · Mobile data ${DownloadService.sizeText(s.mobileBytes)}",
+    Text(stringResource(R.string.download_split, DownloadService.sizeText(ctx, s.wifiBytes), DownloadService.sizeText(ctx, s.mobileBytes)),
         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
 }
