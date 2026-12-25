@@ -51,25 +51,39 @@ when both networks are fast; a network dropping mid-download stalls it for under
 - **Diagnostics** (a switch, on by default, on the welcome screen and in Settings), so bugs on other people's phones
   can be found and fixed: see [Diagnostics](#diagnostics).
 
-## Screenshots and video
+## Screenshots
 
-Version 0.2.0-beta.4 on a Galaxy S26 Ultra (Android 17), 14 November 2026. The room has slow Wi-Fi (about 6–9 Mbps)
-and a weak mobile signal, so the numbers are small; what matters is both networks working at once.
+Version 0.2.0-beta.33 on an Android 15 emulator (a full-size phone), 25 December 2026. The emulator's two networks are
+very fast and share one host, so its speeds are higher than a phone's; the status bar is fixed for the pictures. Taken
+by `.github/workflows/screenshots.yml`.
+
+| Home, merging | Each network | Home, off |
+| --- | --- | --- |
+| <img src="docs/screenshots/home-merging.png" width="240"> | <img src="docs/screenshots/home-networks.png" width="240"> | <img src="docs/screenshots/home-off.png" width="240"> |
+
+| Speed test | Fast download | Ad blocking |
+| --- | --- | --- |
+| <img src="docs/screenshots/speed-test-result.png" width="240"> | <img src="docs/screenshots/fast-download.png" width="240"> | <img src="docs/screenshots/blocking.png" width="240"> |
+
+| Settings | Data limits | Dark mode |
+| --- | --- | --- |
+| <img src="docs/screenshots/settings.png" width="240"> | <img src="docs/screenshots/settings-limits.png" width="240"> | <img src="docs/screenshots/home-merging-dark.png" width="240"> |
+
+The home-screen widget at its three sizes (1x1, 2x1, 3x2):
+
+<img src="docs/screenshots/widget-tiny.png" height="90"> <img src="docs/screenshots/widget-small.png" height="90"> <img src="docs/screenshots/widget-large.png" height="150">
+
+More in [docs/screenshots](docs/screenshots): the welcome screen, the rest of the settings, battery, and dark mode.
+
+### Video
+
+An earlier version (0.2.0-beta.4) on a real Galaxy S26 Ultra, 14 November 2026, in a room with slow Wi-Fi (about
+6–9 Mbps) and a weak mobile signal: what matters is both networks working at once. The screens have changed since
+(above).
 
 <img src="docs/media/netmerge-demo.gif" width="300" alt="Merging turned on, a download running over both networks, then each screen">
 
-The full video, 48 seconds: [docs/media/netmerge-demo.mp4](docs/media/netmerge-demo.mp4) (merging on, a download, each
-screen, merging off).
-
-| Home, off | Home, merging | Each network |
-| --- | --- | --- |
-| <img src="docs/screenshots/home-off.png" width="240"> | <img src="docs/screenshots/home-merging.png" width="240"> | <img src="docs/screenshots/home-networks.png" width="240"> |
-
-| Speed test | Ad blocking | Settings |
-| --- | --- | --- |
-| <img src="docs/screenshots/speed-test.png" width="240"> | <img src="docs/screenshots/blocking-dark.png" width="240"> | <img src="docs/screenshots/settings.png" width="240"> |
-
-More in [docs/screenshots](docs/screenshots): Home and the speed test in dark mode, the rest of the settings.
+The full video, 48 seconds: [docs/media/netmerge-demo.mp4](docs/media/netmerge-demo.mp4).
 
 ## Diagnostics
 

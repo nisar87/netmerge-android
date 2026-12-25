@@ -3,8 +3,6 @@ name: Screenshots
 # pictures go to the branch "screenshots-out" (replaced each run); the README's are copied from there after a look.
 on:
   workflow_dispatch:
-  push:
-    branches: [docs-screenshots] # while the README is being updated
 
 permissions:
   contents: write # pushes the branch screenshots-out
