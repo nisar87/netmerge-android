@@ -86,6 +86,9 @@ private fun App(pending: SnapshotStateList<Intent>, tabRequest: MutableState<Str
     var appsOpen by remember { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
     var startExtras by remember { mutableStateOf<Intent?>(null) }
+    // why the last start did not happen (permission refused, no answer from the service), shown on Home until the
+    // next start: before, these were only written to the log and the switch just went back off
+    var notice by remember { mutableStateOf<String?>(null) }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
@@ -100,7 +103,10 @@ private fun App(pending: SnapshotStateList<Intent>, tabRequest: MutableState<Str
     LaunchedEffect(starting) {
         if (starting) {
             delay(30_000)
-            if (starting) EventLog.add(ctx, "ui: merging did not come up within 30 s${MergeVpnService.problem?.let { ": $it" } ?: ""}")
+            if (starting) {
+                EventLog.add(ctx, "ui: merging did not come up within 30 s${MergeVpnService.problem?.let { ": $it" } ?: ""}")
+                notice = MergeVpnService.problem ?: "Merging did not start. Check that Wi-Fi or mobile data is on, then try again."
+            }
             starting = false
         }
     }
@@ -111,16 +117,23 @@ private fun App(pending: SnapshotStateList<Intent>, tabRequest: MutableState<Str
     }
     fun launch(extras: Intent?) {
         if (ctx.logged("start the merging service") { ctx.startForegroundService(service(extras)) } != null) starting = true
+        else notice = "NetMerge could not start merging. Please try again."
     }
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         EventLog.add(ctx, "ui: VPN permission ${if (r.resultCode == android.app.Activity.RESULT_OK) "given" else "refused"}")
         if (r.resultCode == android.app.Activity.RESULT_OK) launch(startExtras)
+        else notice = "NetMerge needs the VPN permission to merge your networks. Tap the switch again and choose OK. " +
+            "If another VPN app is set to always on, turn that off first in Android's VPN settings."
     }
     fun start(extras: Intent?) {
         startExtras = extras
+        notice = null
         val ask = ctx.logged("check the VPN permission") { VpnService.prepare(ctx) }
         EventLog.add(ctx, "ui: merge on asked${if (extras != null) " (from outside)" else ""}${if (ask != null) ", Android asks for the VPN permission" else ""}")
-        if (ask != null) ctx.logged("ask for the VPN permission") { consent.launch(ask) } else launch(extras)
+        if (ask != null) {
+            if (ctx.logged("ask for the VPN permission") { consent.launch(ask) } == null)
+                notice = "Android did not show the VPN permission. Please try again."
+        } else launch(extras)
     }
     fun stop() {
         EventLog.add(ctx, "ui: merge off asked")
@@ -181,7 +194,7 @@ private fun App(pending: SnapshotStateList<Intent>, tabRequest: MutableState<Str
             } else {
                 AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t ->
                     when (t) {
-                        Tab.Home -> HomeScreen(live, starting, onOpenTest = { tab = Tab.Test }) { if (live.running || live.paused) stop() else start(null) }
+                        Tab.Home -> HomeScreen(live, starting, notice, onOpenTest = { tab = Tab.Test }) { if (live.running || live.paused) stop() else start(null) }
                         Tab.Test -> SpeedTestScreen(live.running)
                         Tab.Block -> BlockingScreen(live)
                         Tab.Settings -> SettingsScreen(live, openApps = { appsOpen = true })

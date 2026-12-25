@@ -160,7 +160,7 @@ fun SettingsScreen(live: Live, openApps: () -> Unit) {
                 check = "Checking…"
                 scope.launch {
                     check = withContext(Dispatchers.IO) {
-                        val n = DualNetworks(ctx); n.start(); n.awaitBoth(15_000); val r = n.report(); n.stop(); r
+                        val n = DualNetworks(ctx); n.start(); n.awaitBoth(15_000); val r = n.summary(); n.report(); n.stop(); r
                     }
                 }
             }

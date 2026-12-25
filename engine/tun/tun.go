@@ -45,6 +45,11 @@ var (
 // minutes, to mobile data alone.
 const keepHidingV6 = 15 * time.Minute
 
+// local: an address of a home or office network (private, link-local), reached only through Wi-Fi.
+func local(ip net.IP) bool {
+	return (ip.IsPrivate() || ip.IsLinkLocalUnicast()) && !isVirtualDNS(ip)
+}
+
 func isVirtualDNS(ip net.IP) bool { return ip.Equal(VirtualDNS4) || ip.Equal(VirtualDNS6) }
 
 // Engine is one running VPN.
@@ -334,11 +339,22 @@ func (e *Engine) dial(proto string, ip net.IP, port int) (net.Conn, split.Net, e
 	v6 := ip.To4() == nil
 	addr := net.JoinHostPort(ip.String(), strconv.Itoa(port))
 	var order []split.Net
-	if n, ok := e.Split.Pick(v6); ok {
-		order = append(order, n)
+	if local(ip) {
+		// the home network (a printer, a TV, the router's page): only Wi-Fi reaches it. Sent by share, about half of
+		// these went to mobile data, where the address is someone else's or nobody's, and failed after 5 s.
 		for _, r := range e.Split.Ranked(v6) {
-			if r.Name != n.Name {
+			if r.Name == "wifi" {
 				order = append(order, r)
+			}
+		}
+	}
+	if len(order) == 0 {
+		if n, ok := e.Split.Pick(v6); ok {
+			order = append(order, n)
+			for _, r := range e.Split.Ranked(v6) {
+				if r.Name != n.Name {
+					order = append(order, r)
+				}
 			}
 		}
 	}
@@ -481,12 +497,15 @@ func (e *Engine) upstream() net.IP {
 func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 	defer e.recoverPanic("dns")
 	defer c.Close()
-	if isVirtualDNS(ip) {
+	virtual := isVirtualDNS(ip)
+	if virtual {
 		ip = e.upstream()
 	}
 	const idle = 10 * time.Second
 	var out net.Conn
+	var outNet string
 	var tx *atomic.Int64
+	var answers atomic.Int64 // answers from the server, to tell a question left unanswered (see dnsFallback)
 	done := make(chan struct{})
 	defer func() {
 		if out != nil {
@@ -520,14 +539,26 @@ func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 			if err != nil {
 				return
 			}
-			out = o
+			out, outNet = o, n.Name
 			rx, t, active := e.Split.Counter(n.Name)
 			tx = t
 			active.Add(1)
 			go func() {
 				defer close(done)
 				defer active.Add(-1)
-				copyPackets(c, out, rx, idle, nil)
+				b := make([]byte, 64<<10)
+				for {
+					_ = out.SetReadDeadline(time.Now().Add(idle))
+					k, err := out.Read(b)
+					if err != nil {
+						break
+					}
+					answers.Add(1)
+					if _, err := c.Write(b[:k]); err != nil {
+						break
+					}
+					rx.Add(int64(k))
+				}
 				c.Close() // the server went quiet: end the flow (the app asks again on a new one)
 			}()
 		}
@@ -535,6 +566,69 @@ func (e *Engine) relayDNS(c adapter.UDPConn, ip net.IP) {
 			return
 		}
 		tx.Add(int64(k))
+		if virtual {
+			// no answer soon: ask the other server on another network once (a DNS server or a network that stops
+			// answering otherwise left every page waiting until the app gave up, 5 s or more)
+			q, before, first := append([]byte(nil), buf[:k]...), answers.Load(), ip
+			time.AfterFunc(dnsWait, func() {
+				if answers.Load() == before {
+					e.dnsFallback(c, q, first, outNet)
+				}
+			})
+		}
+	}
+}
+
+// dnsWait: how long a DNS question waits for its answer before it is asked again elsewhere. Answers come in well
+// under 100 ms on a working network.
+const dnsWait = 1500 * time.Millisecond
+
+// dnsFallback asks a DNS question again, of the other server and on another network than the first try when there
+// is one, and gives the app the answer (the app takes the first answer it gets and ignores a second).
+func (e *Engine) dnsFallback(c adapter.UDPConn, q []byte, first net.IP, firstNet string) {
+	defer e.recoverPanic("dns")
+	list := upstreamDNS
+	if first.To4() == nil {
+		list = upstreamDNS6
+	}
+	server := list[0]
+	if server.Equal(first) {
+		server = list[1]
+	}
+	nets := e.Split.Ranked(server.To4() == nil)
+	for i, n := range nets { // another network first
+		if n.Name == firstNet && i < len(nets)-1 {
+			nets = append(append(nets[:i:i], nets[i+1:]...), n)
+			break
+		}
+	}
+	events.Count("dns.retried")
+	addr := net.JoinHostPort(server.String(), "53")
+	for _, n := range nets {
+		d := net.Dialer{Timeout: 2 * time.Second, Control: control("udp", n.Handle)}
+		out, err := d.Dial("udp", addr)
+		if err != nil {
+			continue
+		}
+		e.track(out, n.Handle)
+		ok := func() bool {
+			defer func() { e.untrack(out); out.Close() }()
+			if _, err := out.Write(q); err != nil {
+				return false
+			}
+			_ = out.SetReadDeadline(time.Now().Add(3 * time.Second))
+			b := make([]byte, 64<<10)
+			k, err := out.Read(b)
+			if err != nil {
+				return false
+			}
+			_, _ = c.Write(b[:k])
+			return true
+		}()
+		if ok {
+			events.Count("dns.retried.answered." + n.Name)
+			return
+		}
 	}
 }
 

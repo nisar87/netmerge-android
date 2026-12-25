@@ -274,6 +274,8 @@ class MergeVpnService : VpnService() {
             var lastBlocked = 0L
             var tick = 0
             var errors = 0
+            var statsSaid = ""
+            var statsAt = 0L
             // a stop followed at once by a new start must end this loop: it belongs to the old networks
             while (!stopped && gen == generation) {
                 SystemClock.sleep(2000)
@@ -283,7 +285,15 @@ class MergeVpnService : VpnService() {
                 if (s.isEmpty()) continue
                 Log.i(TAG, "ENGINE $s")
                 runCatching { java.io.File(filesDir, "engine.json").writeText(s) }
-                event("stats $s") // a timeline for tests: what each network carried, every 2 s
+                // a timeline for tests and reports: what each network carried, every 2 s while anything moves, once a
+                // minute when nothing does (written every 2 s always, the log kept only the last 10 minutes or so:
+                // reports, a few hours apart, had lost what happened before)
+                val moved = s.replace(Regex("\"(heapKB|goroutines|share|cap|rtt)\":[-0-9.eE]+"), "")
+                if (moved != statsSaid || now0() - statsAt >= 60_000) {
+                    event("stats $s")
+                    statsSaid = moved
+                    statsAt = now0()
+                }
                 val nets = runCatching { org.json.JSONObject(s).getJSONArray("nets") }.getOrNull() ?: continue
                 val all = (0 until nets.length()).map { nets.getJSONObject(it) }
                 val rx = all.sumOf { it.getLong("rx") }
@@ -304,7 +314,10 @@ class MergeVpnService : VpnService() {
                 val blocked = runCatching { org.json.JSONObject(mobile.Mobile.blockStats()).getLong("blocked") }.getOrDefault(lastBlocked)
                 Usage.addBlocked(this, if (blocked >= lastBlocked) blocked - lastBlocked else blocked)
                 lastBlocked = blocked
-                if (tick % 1800 == 900) Diagnostics.maybeSend(this) // every hour while merging (sends when due, on Wi-Fi)
+                if (tick % 1800 == 900) {
+                    Diagnostics.maybeSend(this) // every hour while merging (sends when due, on Wi-Fi)
+                    checkUpdates()
+                }
                 if (tick++ % 2 == 0) {
                     val total = all.sumOf { it.getLong("rx") + it.getLong("tx") }.toDouble()
                     val parts = all.filter { total > 0 }.joinToString(" · ") {
@@ -343,6 +356,8 @@ class MergeVpnService : VpnService() {
         val limit = Settings.limitMB(this).toLong() * 1_000_000
         val over = limit > 0 && Usage.mobileToday(this) >= limit
         if (over != overLimit) event("daily limit for mobile data: ${if (over) "reached" else "not reached"} (${Usage.mobileToday(this) / 1_000_000} of ${limit / 1_000_000} MB)")
+        if (over && !overLimit) Alerts.limitReached(this, Usage.mobileToday(this) / 1_000_000)
+        if (limit == 0L && Usage.mobileToday(this) >= Alerts.DATA_NOTICE_BYTES) Alerts.dataUsed(this, Usage.mobileToday(this) / 1_000_000)
         overLimit = over
         onDemand = Settings.onDemand(this)
         if (bytesPerSecond > BUSY) { busyFor++; quietFor = 0 } else if (bytesPerSecond < QUIET) { quietFor++; busyFor = 0 } else { busyFor = 0; quietFor = 0 }
@@ -361,6 +376,20 @@ class MergeVpnService : VpnService() {
             n.hold(DualNetworks.Kind.MOBILE, want)
             if (!want) quietFor = 0
             event((if (want) "mobile held: " else "mobile released: ") + why)
+        }
+    }
+
+    /**
+     * A newer version, checked at most once a day while merging (the screen checks too when it opens): told in a
+     * notification, as the app is seldom opened while it merges in the background.
+     */
+    private fun checkUpdates() {
+        if (Updates.checkedToday(this)) return
+        thread(name = "updates") {
+            logged("check for updates") {
+                UpdateState.run(this)
+                UpdateState.newer.value?.let { Alerts.update(this, it) }
+            }
         }
     }
 
@@ -429,6 +458,7 @@ class MergeVpnService : VpnService() {
 
     /** Into NetMerge's log (EventLog; tests read files/events.log and files/engine.json with "adb shell run-as"). */
     private fun event(what: String) = EventLog.add(this, what)
+    private fun now0() = SystemClock.elapsedRealtime()
 
     /** The engine's own lines (failed connections, network changes, panics), into the same log. */
     private fun drainEngine() {
