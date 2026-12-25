@@ -9,14 +9,14 @@ import java.io.File
  * little (seen on a Galaxy S26 Ultra: lines were gone within seconds), so everything worth knowing after a problem
  * goes here: test scripts read it over adb, and diagnostics sends it (Diagnostics.kt).
  *
- * Kept to about 400 KB: at 200 KB the file becomes events.1.log (the one before is dropped) and a new one begins.
+ * Kept to about 2 MB: at 1 MB the file becomes events.1.log (the one before is dropped) and a new one begins.
  * Never written: sites, addresses or which apps are used (the diagnostics promise).
  *
  * Words the test scripts look for ("started", "stopped", "resumed", "mobile held", "mobile released") are written only
  * by the merging service for those events; other lines must not use them.
  */
 object EventLog {
-    private const val MAX = 200_000L
+    private const val MAX = 1_000_000L
     @Volatile private var dir: File? = null
 
     fun file(c: Context) = File(c.filesDir, "events.log")

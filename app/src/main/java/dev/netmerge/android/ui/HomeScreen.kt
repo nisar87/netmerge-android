@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun HomeScreen(live: Live, starting: Boolean, onOpenTest: () -> Unit = {}, onToggle: () -> Unit) {
+fun HomeScreen(live: Live, starting: Boolean, notice: String? = null, onOpenTest: () -> Unit = {}, onToggle: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val wifiColor = scheme.primary
     val mobileColor = scheme.secondary
@@ -114,7 +114,7 @@ fun HomeScreen(live: Live, starting: Boolean, onOpenTest: () -> Unit = {}, onTog
                 }
             }
         }
-        live.problem?.let { msg ->
+        (notice ?: live.problem)?.let { msg ->
             Spacer(Modifier.height(12.dp))
             Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = scheme.errorContainer)) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {

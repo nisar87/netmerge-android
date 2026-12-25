@@ -2,6 +2,8 @@ package dev.netmerge.android
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -138,7 +140,7 @@ object Diagnostics {
         val crash = crashFile(c).takeIf { it.exists() }
         val due = force || System.currentTimeMillis() - lastSent(c) >= EVERY_MS
         if (crash == null && !due) return
-        if (crash == null && !force && !unmetered(c)) return
+        if (crash == null && !force && unmeteredNetwork(c) == null) return
         sending = true
         thread(name = "diagnostics") {
             try {
@@ -149,9 +151,21 @@ object Diagnostics {
         }
     }
 
-    private fun unmetered(c: Context): Boolean = runCatching {
-        !c.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
-    }.getOrDefault(false)
+    /**
+     * A network that is not metered (Wi-Fi), other than the VPN. Not "is the active network metered": while merging
+     * the active network is NetMerge's own VPN, which Android counts as metered, so log reports were never sent while
+     * merging (seen in reports: some phones sent one only every few days).
+     */
+    @Suppress("DEPRECATION")
+    private fun unmeteredNetwork(c: Context): Network? = runCatching {
+        val cm = c.getSystemService(ConnectivityManager::class.java)
+        cm.allNetworks.firstOrNull { n ->
+            val caps = cm.getNetworkCapabilities(n) ?: return@firstOrNull false
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+    }.getOrNull()
 
     private fun send(c: Context, crash: java.io.File?) {
         val since = p(c).getLong("logUpTo", 0)
@@ -170,7 +184,9 @@ object Diagnostics {
         if (crash != null) s("crash", runCatching { crash.readText() }.getOrDefault("").take(50_000))
         f.put("at", JSONObject().put("timestampValue", iso(System.currentTimeMillis())))
         val ok = runCatching {
-            val h = URL(URL_REPORTS).openConnection() as HttpURLConnection
+            // straight on Wi-Fi when there is one, not through the VPN (which could send it on mobile data)
+            val via = if (crash == null) unmeteredNetwork(c) else null
+            val h = (via?.openConnection(URL(URL_REPORTS)) ?: URL(URL_REPORTS).openConnection()) as HttpURLConnection
             h.connectTimeout = 15_000
             h.readTimeout = 20_000
             h.requestMethod = "POST"

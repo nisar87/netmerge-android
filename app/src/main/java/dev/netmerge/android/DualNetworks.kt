@@ -279,7 +279,30 @@ class DualNetworks(context: Context, private val onChange: (() -> Unit)? = null)
         }
     }
 
-    /** One line per network, for the screen and the log. */
+    /**
+     * One plain line per network, for the screen ("Wi-Fi: works, answered in 42 ms"); the details (interface,
+     * addresses, status) go to the phone's log only, never to NetMerge's log or the screen.
+     */
+    fun summary(): String = buildString {
+        for (kind in Kind.values()) {
+            val name = if (kind == Kind.WIFI) "Wi-Fi" else "Mobile data"
+            val n = networks[kind]
+            if (n == null) {
+                appendLine("$name: not connected")
+                continue
+            }
+            val p = probe(n)
+            appendLine(when {
+                p.ok && p.onNetwork -> "$name: works, answered in ${p.ms} ms"
+                p.ok -> "$name: answered in ${p.ms} ms, but through another network"
+                p.status > 0 -> "$name: connected, but the internet did not answer as expected (code ${p.status})"
+                else -> "$name: connected, but no internet"
+            })
+        }
+        append(if (vpnActive()) "Merging is on" else "Merging is off")
+    }.also { Log.i(TAG, it) }
+
+    /** One line per network, with interface and addresses: for the phone's log (adb) only. */
     fun report(): String = buildString {
         for (kind in Kind.values()) {
             val n = networks[kind]
