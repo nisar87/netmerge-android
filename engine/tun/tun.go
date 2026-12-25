@@ -383,6 +383,7 @@ func (e *Engine) dial(proto string, ip net.IP, port int) (net.Conn, split.Net, e
 		}
 	}
 	var lastErr error
+	var failedOn []string // networks where this connection failed for the network's sake (see Splitter.Failed)
 	for _, n := range order {
 		// 5 s: a working network answers far sooner; a network that is going away should not hold the app long,
 		// the next try goes to another network.
@@ -397,11 +398,20 @@ func (e *Engine) dial(proto string, ip net.IP, port int) (net.Conn, split.Net, e
 		if err == nil {
 			if proto == "tcp" {
 				e.Split.Answered(n.Name, time.Since(t0))
+				// counted only now that another network reached the address: when every network fails, the
+				// address (a server that is down) is at fault, not the networks
+				for _, f := range failedOn {
+					e.Split.Failed(f)
+				}
 			}
 			return c, n, nil
 		}
+		if r := reason(err); r != "refused" { // refused: the server answered, the network works
+			failedOn = append(failedOn, n.Name)
+		}
 		// (a failed connection is not counted as a slow answer: right after a network comes back its first few fail,
-		// and counting them cut a working network to a trickle; the next try goes to another network anyway)
+		// and counting them cut a working network to a trickle for good; the next try goes to another network
+		// anyway. Splitter.Failed is different: it needs several failures, and they fade within a minute or so.)
 		events.Count(proto + "." + n.Name + "." + reason(err))
 		lastErr = err
 	}
