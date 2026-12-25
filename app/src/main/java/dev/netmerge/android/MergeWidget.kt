@@ -60,6 +60,7 @@ class MergeWidget : AppWidgetProvider() {
         }
     }
 
+    enum class Size { TINY, SMALL, LARGE }
     enum class State { ON, OFF, PAUSED, STARTING }
 
     companion object {
@@ -126,8 +127,6 @@ class MergeWidget : AppWidgetProvider() {
             else PendingIntent.getBroadcast(c, 11, Intent(c, MergeWidget::class.java).setAction(ACTION_TOGGLE),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
-
-        enum class Size { TINY, SMALL, LARGE }
 
         /** The launcher can add a widget when the app asks (most do; some older ones do not). */
         fun canPin(c: Context): Boolean = runCatching { AppWidgetManager.getInstance(c).isRequestPinAppWidgetSupported }.getOrDefault(false)
