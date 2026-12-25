@@ -12,17 +12,7 @@ ev1() { adb shell run-as dev.netmerge.android cat files/events.1.log 2>/dev/null
 # 1. addresses in the log so far (everything since the last test that cleared it). The VPN's own addresses and the
 # public DNS servers it uses are not the user's; anything else is.
 { ev1; ev; } > review-log.txt
-echo "review: privacy check over $(wc -l < review-log.txt) log lines"
-grep -o -E '(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|$)' review-log.txt | grep -o -E '([0-9]{1,3}\.){3}[0-9]{1,3}' \
-  | grep -v -x -E '10\.111\.0\.(2|53)|1\.1\.1\.1|8\.8\.8\.8|0\.0\.0\.0' | sort | uniq -c > review-v4.txt
-grep -o -i -E '([0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}|[0-9a-f]{1,4}::([0-9a-f]{1,4}(:[0-9a-f]{1,4})*)?|::[0-9a-f]{1,4}' review-log.txt \
-  | grep -v -i -x -E 'fd6e:6d65:7267::(2|53)?|2606:4700:4700::1111|2001:4860:4860::8888' | sort | uniq -c > review-v6.txt
-if [ -s review-v4.txt ] || [ -s review-v6.txt ]; then
-  echo "addresses in NetMerge's log (the diagnostics promise says none):"; cat review-v4.txt review-v6.txt | head -20
-  for a in $(cat review-v4.txt review-v6.txt | awk '{print $2}' | head -5); do grep -F -m2 "$a" review-log.txt | cut -c1-220; done
-  exit 1
-fi
-echo "review: no addresses in the log: OK"
+sh ci/privacy.sh review-log.txt "the earlier tests" || exit 1
 
 adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false; sleep 3
 adb shell run-as dev.netmerge.android rm -f files/events.log
@@ -94,7 +84,7 @@ echo "review: pages open: OK"
 # 5. the VPN permission refused: Home says why (it used to show nothing, the switch just went back off)
 adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false; sleep 3
 adb shell appops set dev.netmerge.android ACTIVATE_VPN deny
-adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true
+adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true --es tab home
 resumed() { adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity|ResumedActivity:" | head -2; }
 for i in $(seq 1 15); do resumed | grep -q -i vpndialogs && break; sleep 1; done
 echo "review: resumed now: $(resumed | tr -d '\r' | tr '\n' ' ' | cut -c1-200)"
@@ -113,7 +103,7 @@ if resumed | grep -q -i vpndialogs; then
   grep -q "needs the VPN permission" review-ui.xml || { echo "Home does not say that the VPN permission was refused"; grep -o 'text="[^"]*"' review-ui.xml | head -30; exit 1; }
   echo "review: Home says the VPN permission was refused: OK"
   # a new start clears it
-  adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true; sleep 8
+  adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true --es tab home; sleep 8
   adb shell uiautomator dump /sdcard/review-ui.xml > /dev/null 2>&1; adb shell cat /sdcard/review-ui.xml > review-ui.xml 2>/dev/null
   grep -q "needs the VPN permission" review-ui.xml && { echo "the notice stayed after merging started"; exit 1; }
   echo "review: the notice goes with the next start: OK"
@@ -122,11 +112,47 @@ else
   echo "::warning::review: Android did not show the VPN permission dialog; refused-permission check skipped"
 fi
 adb shell appops set dev.netmerge.android ACTIVATE_VPN allow
+# 6. beta.28 (#53): the VPN is metered only while mobile data is among its networks (unless "only when it helps")
+starts() { ev | grep -c "started mtu"; }
+startwait() { k=$(starts); adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false; sleep 3
+  adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true --ez ondemand $1
+  for i in $(seq 1 60); do [ "$(starts)" -gt "$k" ] && break; sleep 1; done
+  [ "$(starts)" -gt "$k" ] || { echo "merging did not start (ondemand $1)"; exit 1; }
+  for i in $(seq 1 30); do ev | grep -E "started mtu|networks \[" | tail -1 | grep -q '"mobile"' && break; sleep 1; done; sleep 3; }
+startwait false
+vpncaps() { adb shell dumpsys connectivity | tr -d '\r' | grep "ni{VPN" | grep -o "Capabilities: [^ ]*" | head -1; }
+basecaps() { adb shell dumpsys connectivity | tr -d '\r' | grep "ni{$1" | grep -o "Capabilities: [^ ]*" | head -1; }
+ev | grep "started mtu" | tail -1 | grep -q " metered-as-networks " || { echo "with only-when-it-helps off the start does not say metered-as-networks"; ev | grep "started mtu" | tail -1 | cut -c1-120; exit 1; }
+wifiunm=0; basecaps WIFI | grep -q NOT_METERED && wifiunm=1
+mobunm=0; basecaps MOBILE | grep -q NOT_METERED && mobunm=1
+echo "review: Wi-Fi not metered: $wifiunm, mobile not metered: $mobunm; VPN with both: $(vpncaps | grep -c NOT_METERED)"
+if [ $mobunm = 0 ]; then
+  vpncaps | grep -q NOT_METERED && { echo "the VPN is not metered while metered mobile data is merged: $(vpncaps)"; exit 1; }
+fi
+adb shell svc data disable
+for i in $(seq 1 30); do ev | grep "networks \[" | tail -1 | grep -q '"mobile"' || break; sleep 1; done
+for i in $(seq 1 20); do [ $wifiunm = 0 ] || vpncaps | grep -q NOT_METERED && break; sleep 1; done
+alone=$(vpncaps)
+adb shell svc data enable
+if [ $wifiunm = 1 ]; then
+  echo "$alone" | grep -q NOT_METERED || { echo "the VPN stayed metered with Wi-Fi (not metered) alone: $alone"; ev | grep "networks" | tail -2 | cut -c1-160; exit 1; }
+  echo "review: VPN not metered with Wi-Fi alone: OK"
+else
+  echo "::warning::review: the emulator's Wi-Fi is metered; VPN-not-metered check skipped"
+fi
+# only when it helps: metered always
+startwait true
+ev | grep "started mtu" | tail -1 | grep -q " metered " || { echo "with only-when-it-helps on the start does not say metered"; ev | grep "started mtu" | tail -1 | cut -c1-120; exit 1; }
+vpncaps | grep -q NOT_METERED && { echo "the VPN is not metered with only-when-it-helps on: $(vpncaps)"; exit 1; }
+echo "review: metered with only-when-it-helps on: OK"
+adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false --ez ondemand false; sleep 2
+adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true --ez ondemand false; sleep 10
+adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false; sleep 2
+
+# 7. the same networks are not given (and logged) twice in a row within a second (#53: networksChanged serialised)
 ev > review-log2.txt
-grep -o -E '(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|$)' review-log2.txt | grep -o -E '([0-9]{1,3}\.){3}[0-9]{1,3}' \
-  | grep -v -x -E '10\.111\.0\.(2|53)|1\.1\.1\.1|8\.8\.8\.8|0\.0\.0\.0' | sort | uniq -c > review-v4.txt
-grep -o -i -E '([0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}|[0-9a-f]{1,4}::([0-9a-f]{1,4}(:[0-9a-f]{1,4})*)?|::[0-9a-f]{1,4}' review-log2.txt \
-  | grep -v -i -x -E 'fd6e:6d65:7267::(2|53)?|2606:4700:4700::1111|2001:4860:4860::8888' | sort | uniq -c > review-v6.txt
-if [ -s review-v4.txt ] || [ -s review-v6.txt ]; then echo "addresses in NetMerge's log:"; cat review-v4.txt review-v6.txt | head; exit 1; fi
-echo "review: no addresses in the log of this run ($(wc -l < review-log2.txt) lines): OK"
+grep -E '^[0-9]+ networks \[' review-log2.txt | awk '{ t = $1; $1 = ""; if (NR > 1 && $0 == p && t - pt < 1000) dup++; p = $0; pt = t } END { print dup + 0 }' > review-dup.txt
+echo "review: $(grep -c -E '^[0-9]+ networks \[' review-log2.txt) networks lines, $(cat review-dup.txt) repeated within a second"
+[ "$(cat review-dup.txt)" -eq 0 ] || { echo "the same networks were given twice within a second"; grep -E '^[0-9]+ networks \[' review-log2.txt | cut -c1-160; exit 1; }
+sh ci/privacy.sh review-log2.txt "this merging session" || exit 1
 echo "review: OK"

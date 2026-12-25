@@ -233,6 +233,9 @@ func TestDNSFallbackAsksTheOtherServerOnTheOtherNetwork(t *testing.T) {
 				return
 			}
 			ans := append([]byte(nil), b[:k]...)
+			if ans[0] == 0xee { // a big answer (more than the engine's DNS buffer)
+				ans = append(ans, make([]byte, 9000)...)
+			}
 			ans[2] |= 0x80 // a response
 			_, _ = pc.WriteTo(ans, from)
 		}
@@ -262,5 +265,16 @@ func TestDNSFallbackAsksTheOtherServerOnTheOtherNetwork(t *testing.T) {
 	log := events.Drain()
 	if !strings.Contains(log, "dns.retried=1") || !strings.Contains(log, "dns.retried.answered.mobile=1") {
 		t.Fatalf("not retried on the other network: %q", log)
+	}
+	// a real UDP answer bigger than the buffer (#53): what fits reaches the app, marked truncated (TC)
+	big := append([]byte{0xee}, q[1:]...)
+	e.dnsFallback(app, big, upstreamDNS[0], "wifi")
+	select {
+	case a := <-app.got:
+		if len(a) != dnsBuf || a[2]&0x02 == 0 || a[0] != 0xee {
+			t.Fatalf("big answer: %d bytes, flags %#x; want %d bytes with TC", len(a), a[2], dnsBuf)
+		}
+	default:
+		t.Fatal("the app got no answer to the big question")
 	}
 }

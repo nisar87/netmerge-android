@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Edge cases of the beta.26 splitter changes (PR #49): per-connection flows, load-aware weights, networks that leave
@@ -285,4 +286,57 @@ func TestTrickleStaysSmallNextToABusyFastNetwork(t *testing.T) {
 	if sh := shareOf(&s, "mobile"); sh > 0.2 {
 		t.Fatalf("much slower mobile share %.2f next to Wi-Fi with 10 downloads", sh)
 	}
+}
+
+// Failure penalty (#53) edge cases: only among networks for the same kind of address; failures among many good
+// openings do not count; a network that leaves and comes back starts without its failures; the penalty is gone
+// within about 80 s at most (failures counted up to failMax).
+func TestFailurePenaltyEdges(t *testing.T) {
+	var s Splitter
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true, V6: true}})
+	for i := 0; i < 30; i++ {
+		s.Failed("mobile")
+	}
+	s.Tick(1)
+	if sh := shareOf(&s, "mobile"); sh > 0.05 {
+		t.Fatalf("failing mobile share %.2f for IPv4", sh)
+	}
+	// for IPv6 mobile data is the only way: not cut
+	if got := picks(&s, 10, true); got["mobile"] != 10 {
+		t.Fatalf("IPv6 picks %v", got)
+	}
+	if r := s.Ranked(false); r[len(r)-1].Name != "mobile" {
+		t.Fatalf("failing mobile not ranked last: %v", r)
+	}
+	// counted up to failMax: back within about 80 s (20 halves to below 4 in 3 half-lives of 30 s)
+	n := 0
+	for ; n < 200 && lineOf(&s, "mobile").failing(); n++ {
+		s.Tick(1)
+	}
+	if n > 80 {
+		t.Fatalf("still cut after %d s", n)
+	}
+	// many good openings: a few failures among them do not cut a network
+	for i := 0; i < 20; i++ {
+		s.Answered("wifi", 30*time.Millisecond)
+	}
+	for i := 0; i < 6; i++ {
+		s.Failed("wifi")
+	}
+	s.Tick(1)
+	if lineOf(&s, "wifi").failing() {
+		t.Fatal("6 failures among 20 openings cut Wi-Fi")
+	}
+	// a network back after a blip starts without its failures
+	for i := 0; i < 30; i++ {
+		s.Failed("mobile")
+	}
+	s.Tick(1)
+	s.SetNets([]Net{{Name: "wifi", V4: true}})
+	s.SetNets([]Net{{Name: "wifi", V4: true}, {Name: "mobile", V4: true, V6: true}})
+	if lineOf(&s, "mobile").failing() {
+		t.Fatal("mobile back after a blip still counted as failing")
+	}
+	// Failed for a network that is not there: nothing happens
+	s.Failed("ethernet")
 }
