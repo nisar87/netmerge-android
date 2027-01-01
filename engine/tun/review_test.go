@@ -278,3 +278,30 @@ func TestDNSFallbackAsksTheOtherServerOnTheOtherNetwork(t *testing.T) {
 		t.Fatal("the app got no answer to the big question")
 	}
 }
+
+// Reports, 30 December: Wi-Fi without IPv6 lost for a second with mobile data let go, so no network at all for 1-2 s.
+// IPv6 was shown to apps in that gap, they kept IPv6 addresses, and then failed to reach them on Wi-Fi alone.
+func TestHideV6NotShownWhileNoNetwork(t *testing.T) {
+	e := &Engine{conns: map[net.Conn]int64{}}
+	wifi4 := split.Net{Name: "wifi", Handle: 1, V4: true}
+	e.SetNets([]split.Net{wifi4})
+	if !e.hideV6.Load() {
+		t.Fatal("not hidden with Wi-Fi without IPv6")
+	}
+	events.Drain()
+	e.SetNets(nil) // the blip
+	if !e.hideV6.Load() {
+		t.Fatal("IPv6 shown to apps while there was no network")
+	}
+	e.SetNets([]split.Net{{Name: "mobile", Handle: 2, V4: true, V6: true}}) // mobile data comes up first
+	if !e.hideV6.Load() {
+		t.Fatal("IPv6 shown while Wi-Fi without IPv6 is likely back soon")
+	}
+	if log := events.Drain(); strings.Contains(log, "shown to apps again") {
+		t.Fatalf("shown during the blip: %q", log)
+	}
+	e.SetNets([]split.Net{wifi4}) // Wi-Fi back
+	if !e.hideV6.Load() {
+		t.Fatal("not hidden with Wi-Fi without IPv6 back")
+	}
+}

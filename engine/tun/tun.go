@@ -209,8 +209,14 @@ func handles(nets []split.Net) map[int64]bool {
 // setHideV6 hides IPv6 addresses from apps while any network in use has IPv4 but no IPv6: then every connection is
 // to an IPv4 address and can go to any network, by the splitter's shares.
 func (e *Engine) setHideV6(nets []split.Net) {
+	if len(nets) == 0 {
+		// no network for a moment (Wi-Fi lost, mobile data not up yet): nothing to decide. Showing IPv6 again for
+		// those 1-2 s let apps keep IPv6 addresses they then could not reach on Wi-Fi alone (reports, 30 December:
+		// every Wi-Fi blip, then many connections failing with no IPv6 network)
+		return
+	}
 	// only when every network takes IPv4 (a mobile network with IPv6 alone would then get nothing)
-	hide, allV4 := false, len(nets) > 0
+	hide, allV4 := false, true
 	for _, n := range nets {
 		if n.V4 && !n.V6 {
 			hide = true
@@ -221,15 +227,17 @@ func (e *Engine) setHideV6(nets []split.Net) {
 	}
 	e.hideMu.Lock() // the whole decision: SetNets and the once-a-second check (learn) both call this
 	defer e.hideMu.Unlock()
+	why := "a network without IPv6 is in use"
 	if hide {
 		e.v4only = time.Now()
 	} else if !e.v4only.IsZero() && time.Since(e.v4only) < keepHidingV6 {
 		hide = true // the network without IPv6 left a moment ago: it is likely back soon (see keepHidingV6)
+		why = "a network without IPv6 left lately"
 	}
 	hide = hide && allV4
 	if e.hideV6.Swap(hide) != hide {
 		if hide {
-			events.Addf("dns: IPv6 addresses hidden from apps (a network without IPv6 is in use: %s), so every connection can use any network", describe(nets))
+			events.Addf("dns: IPv6 addresses hidden from apps (%s: %s), so every connection can use any network", why, describe(nets))
 		} else {
 			events.Addf("dns: IPv6 addresses shown to apps again (%s)", describe(nets))
 		}
