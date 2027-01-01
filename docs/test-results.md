@@ -126,6 +126,8 @@ Screenshots for the README come from `.github/workflows/screenshots.yml` (a full
 | The log held only about 10 minutes of merging: a 700-byte stats line every 2 s | Network review, 25 December | Stats only when something changed (once a minute otherwise), 1 MB files |
 | A network at 5% of the other's speed got 26% of new connections when both were busy | Tests, 25 December | Load counts for a trickle too; an engine test |
 | IPv6 stayed hidden until the next network change, not 15 minutes | Tests, 25 December | Checked every second while hidden; an engine test |
+| At a Wi-Fi blip with no network for 1-2 s, IPv6 was shown to apps, which then failed to reach IPv6 addresses on Wi-Fi alone | Diagnostics, 28-30 December (beta.34) | No networks changes nothing (beta.35); an engine test |
+| Mobile data, held while Wi-Fi was gone, was let go the moment Wi-Fi came back, closing the connections apps had just opened on it | Diagnostics, 28-30 December (beta.34) | The quiet minute starts when Wi-Fi is back (beta.35) |
 
 ## Not tested yet
 
