@@ -404,6 +404,10 @@ class MergeVpnService : VpnService() {
         overLimit = over
         onDemand = Settings.onDemand(this)
         if (bytesPerSecond > BUSY) { busyFor++; quietFor = 0 } else if (bytesPerSecond < QUIET) { quietFor++; busyFor = 0 } else { busyFor = 0; quietFor = 0 }
+        // without Wi-Fi mobile data carries everything: the quiet minute starts when Wi-Fi is back. Counted on, it
+        // let mobile data go the moment Wi-Fi came back after a blip, closing the connections apps had just opened
+        // on it (reports, 30 December: 6-15 connections closed at every Wi-Fi blip)
+        if (!wifi) quietFor = 0
         val r = roaming()
         if (r != roamingNow) event("roaming: ${if (r) "yes" else "no"} (mobile data while roaming ${if (Settings.roaming(this)) "allowed" else "not allowed"})")
         roamingNow = r
@@ -417,7 +421,7 @@ class MergeVpnService : VpnService() {
         }
         if (want != held) {
             n.hold(DualNetworks.Kind.MOBILE, want)
-            if (!want) quietFor = 0
+            quietFor = 0
             event((if (want) "mobile held: " else "mobile released: ") + why)
         }
     }
