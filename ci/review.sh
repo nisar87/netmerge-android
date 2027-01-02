@@ -112,39 +112,40 @@ else
   echo "::warning::review: Android did not show the VPN permission dialog; refused-permission check skipped"
 fi
 adb shell appops set dev.netmerge.android ACTIVATE_VPN allow
-# 6. beta.28 (#53): the VPN is metered only while mobile data is among its networks (unless "only when it helps")
+# 6. beta.36: the VPN counts as Wi-Fi (not metered) while Wi-Fi is up, with both networks merged and with "only
+# when it helps" too, so Wi-Fi-only uploads and syncs run while merging; as mobile data when Wi-Fi is off
 starts() { ev | grep -c "started mtu"; }
 startwait() { k=$(starts); adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false; sleep 3
   adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true --ez ondemand $1
   for i in $(seq 1 60); do [ "$(starts)" -gt "$k" ] && break; sleep 1; done
   [ "$(starts)" -gt "$k" ] || { echo "merging did not start (ondemand $1)"; exit 1; }
   for i in $(seq 1 30); do ev | grep -E "started mtu|networks \[" | tail -1 | grep -q '"mobile"' && break; sleep 1; done; sleep 3; }
-startwait false
 vpncaps() { adb shell dumpsys connectivity | tr -d '\r' | grep "ni{VPN" | grep -o "Capabilities: [^ ]*" | head -1; }
 basecaps() { adb shell dumpsys connectivity | tr -d '\r' | grep "ni{$1" | grep -o "Capabilities: [^ ]*" | head -1; }
-ev | grep "started mtu" | tail -1 | grep -q " metered-as-networks " || { echo "with only-when-it-helps off the start does not say metered-as-networks"; ev | grep "started mtu" | tail -1 | cut -c1-120; exit 1; }
 wifiunm=0; basecaps WIFI | grep -q NOT_METERED && wifiunm=1
 mobunm=0; basecaps MOBILE | grep -q NOT_METERED && mobunm=1
-echo "review: Wi-Fi not metered: $wifiunm, mobile not metered: $mobunm; VPN with both: $(vpncaps | grep -c NOT_METERED)"
+echo "review: Wi-Fi not metered: $wifiunm, mobile not metered: $mobunm"
+for od in false true; do
+  startwait $od
+  ev | grep "started mtu" | tail -1 | grep -q " metered-as-wifi " || { echo "the start does not say metered-as-wifi (ondemand $od)"; ev | grep "started mtu" | tail -1 | cut -c1-120; exit 1; }
+  if [ $wifiunm = 1 ]; then
+    for i in $(seq 1 20); do vpncaps | grep -q NOT_METERED && break; sleep 1; done
+    vpncaps | grep -q NOT_METERED || { echo "the VPN is metered with Wi-Fi up (ondemand $od): $(vpncaps)"; exit 1; }
+    echo "review: VPN counts as Wi-Fi with Wi-Fi up (ondemand $od): OK"
+  else
+    echo "::warning::review: the emulator's Wi-Fi is metered; VPN-not-metered check skipped"
+  fi
+done
+# Wi-Fi off: the VPN is what mobile data is
+adb shell svc wifi disable
+for i in $(seq 1 30); do ev | grep "networks \[" | tail -1 | grep -q '"wifi"' || break; sleep 1; done
+sleep 3
 if [ $mobunm = 0 ]; then
-  vpncaps | grep -q NOT_METERED && { echo "the VPN is not metered while metered mobile data is merged: $(vpncaps)"; exit 1; }
+  vpncaps | grep -q NOT_METERED && { echo "the VPN is not metered on metered mobile data alone: $(vpncaps)"; adb shell svc wifi enable; exit 1; }
+  echo "review: VPN metered on mobile data alone: OK"
 fi
-adb shell svc data disable
-for i in $(seq 1 30); do ev | grep "networks \[" | tail -1 | grep -q '"mobile"' || break; sleep 1; done
-for i in $(seq 1 20); do [ $wifiunm = 0 ] || vpncaps | grep -q NOT_METERED && break; sleep 1; done
-alone=$(vpncaps)
-adb shell svc data enable
-if [ $wifiunm = 1 ]; then
-  echo "$alone" | grep -q NOT_METERED || { echo "the VPN stayed metered with Wi-Fi (not metered) alone: $alone"; ev | grep "networks" | tail -2 | cut -c1-160; exit 1; }
-  echo "review: VPN not metered with Wi-Fi alone: OK"
-else
-  echo "::warning::review: the emulator's Wi-Fi is metered; VPN-not-metered check skipped"
-fi
-# only when it helps: metered always
-startwait true
-ev | grep "started mtu" | tail -1 | grep -q " metered " || { echo "with only-when-it-helps on the start does not say metered"; ev | grep "started mtu" | tail -1 | cut -c1-120; exit 1; }
-vpncaps | grep -q NOT_METERED && { echo "the VPN is not metered with only-when-it-helps on: $(vpncaps)"; exit 1; }
-echo "review: metered with only-when-it-helps on: OK"
+adb shell svc wifi enable
+for i in $(seq 1 60); do adb shell dumpsys connectivity | grep -q "ni{WIFI CONNECTED.*IS_VALIDATED" && break; sleep 2; done
 adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false --ez ondemand false; sleep 2
 adb shell am start -n dev.netmerge.android/.MainActivity --ez merge true --ez ondemand false; sleep 10
 adb shell am start -n dev.netmerge.android/.MainActivity --ez merge false; sleep 2

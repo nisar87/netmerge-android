@@ -123,6 +123,7 @@ Screenshots for the README come from `.github/workflows/screenshots.yml` (a full
 | Wi-Fi lost for a second came back as a new network and had to learn its speed again | Network review, 25 December | What was learned is kept for 15 minutes; an engine test |
 | A Wi-Fi blip showed IPv6 again for a moment, so apps' new connections went to mobile data alone | Network review, 25 December | IPv6 stays hidden 15 minutes after the last network without it left |
 | Diagnostics reports were never sent while merging: Android counted NetMerge's own VPN as metered | Network review, 25 December | Sent straight over Wi-Fi; the VPN is metered only while mobile data is part of the merge |
+| Photo upload (set to Wi-Fi only) never ran while merging: with "only when it helps" on, NetMerge told Android the connection was always metered | The owner, 2 January 2027 | While Wi-Fi is up, Android is told the VPN is Wi-Fi (beta.36); `ci/review.sh` checks it with both settings |
 | The log held only about 10 minutes of merging: a 700-byte stats line every 2 s | Network review, 25 December | Stats only when something changed (once a minute otherwise), 1 MB files |
 | A network at 5% of the other's speed got 26% of new connections when both were busy | Tests, 25 December | Load counts for a trickle too; an engine test |
 | IPv6 stayed hidden until the next network change, not 15 minutes | Tests, 25 December | Checked every second while hidden; an engine test |

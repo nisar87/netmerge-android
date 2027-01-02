@@ -33,8 +33,9 @@ when both networks are fast; a network dropping mid-download stalls it for under
   connections at once (enough to show what merging adds); says how much mobile data it used.
 - **Mobile data under control:** only when it helps (let go after a quiet minute, back for big downloads); a daily
   limit and a monthly limit from your billing day, with notices at 75% and 90%; never while roaming unless allowed; a
-  notice when merging has used a lot of mobile data without a limit set. Android counts merging as metered only while
-  mobile data is part of it.
+  notice when merging has used a lot of mobile data without a limit set. While Wi-Fi is up, Android sees merging as Wi-Fi
+  (not metered), so photo backup, Play Store updates and other Wi-Fi-only syncs run; part of such an upload may go over
+  mobile data, within your limits.
 - **Ad and tracker blocking:** block lists (HaGeZi) for every app while NetMerge is on; ads and trackers, a stronger
   list, malware and phishing; an allow list.
 - **Battery guard:** merging pauses at a battery level you choose (apps keep the normal network) and starts again by
