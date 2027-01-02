@@ -218,8 +218,7 @@ class MergeVpnService : VpnService() {
             if (both) "" else " (going on with what is there)")
         if (stopped || gen != generation) { event("start: given up, stop asked meanwhile"); return }
         logged("load the block lists") { Blocklists.apply(this) } // the lists already on the phone; fresh ones are fetched below
-        val metered = Settings.onDemand(this) // see setMetered below
-        val under = n.all()
+        val under = forAndroid(n)
         val pfd = Builder()
             .setSession("NetMerge")
             .setMtu(mtu)
@@ -237,16 +236,13 @@ class MergeVpnService : VpnService() {
                     .onFailure { event("an app left out is no longer installed: skipped") }
             }
             .setUnderlyingNetworks(under.toTypedArray())
-            // Metered or not. Android counts a VPN as metered unless told otherwise (apps targeting Android 10+), so
-            // with merging on, Play Store updates, backups and photo sync waited as if the phone were on mobile data
-            // even when Wi-Fi alone carried everything (no SIM, mobile data off, daily limit reached, roaming).
-            // setMetered(false) makes the VPN take its meteredness from the underlying networks: metered while mobile
-            // data is among them (correct: big syncs would then use mobile data too, against the daily limit), not
-            // metered while only Wi-Fi is. Not with "only when it helps": there mobile data comes and goes with
-            // traffic, so a sync allowed on Wi-Fi alone would bring mobile data in, turn the VPN metered, be stopped
-            // by Android, let mobile data go after a quiet minute, start again, and so on. Read at each start: a change
-            // of that setting counts from the next start.
-            .setMetered(metered)
+            // Metered or not. Android counts a VPN as metered unless told otherwise, and then apps that upload or sync
+            // on Wi-Fi only (photo backup, Play Store updates, cloud backups) waited all the time while merging (the
+            // owner's photo upload, 2 January 2027). setMetered(false): the VPN is metered as the networks Android is
+            // given (forAndroid): Wi-Fi alone while Wi-Fi is up, so it counts as Wi-Fi; mobile data when there is no
+            // Wi-Fi. The owner chose this knowing that part of such an upload may then go over mobile data through
+            // the merge; the daily and monthly limits cap it.
+            .setMetered(false)
             .establish()
         if (pfd == null) {
             Log.e(TAG, "ENGINE the VPN could not be started (permission?)")
@@ -291,7 +287,7 @@ class MergeVpnService : VpnService() {
         MergeTileService.update(this)
         MergeWidget.update(this)
         Log.i(TAG, "ENGINE started with $json")
-        event("started mtu=$mtu ${if (metered) "metered" else "metered-as-networks"} $json")
+        event("started mtu=$mtu ${if (under.size == 1 && under[0] == n.network(DualNetworks.Kind.WIFI)) "metered-as-wifi" else "metered-as-networks"} $json")
         thread(name = "merge-stats") {
             var lastRx = -1L
             var lastAt = SystemClock.elapsedRealtime()
@@ -459,12 +455,22 @@ class MergeVpnService : VpnService() {
      * leaving the engine on networks that were no longer there. The same networks again (Android often tells them
      * several times within a second) are not given again.
      */
+    /**
+     * The networks Android is told the VPN uses (setUnderlyingNetworks): Wi-Fi alone while it is up and reaches the
+     * internet, so apps see Wi-Fi (not metered) and do their Wi-Fi-only uploads and syncs while merging; all of them
+     * otherwise. The engine still gets both networks (engineJson).
+     */
+    private fun forAndroid(n: DualNetworks): List<android.net.Network> {
+        val wifi = n.network(DualNetworks.Kind.WIFI)
+        return if (wifi != null && n.usable(DualNetworks.Kind.WIFI)) listOf(wifi) else n.all()
+    }
+
     private fun networksChanged() {
         synchronized(netsLock) {
             val n = nets ?: return
             if (!running) return
             val json = n.engineJson()
-            val under = n.all()
+            val under = forAndroid(n)
             val key = netsKey(json, under)
             if (key == netsGiven) return
             netsGiven = key
